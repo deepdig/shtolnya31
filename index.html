@@ -1737,11 +1737,20 @@ function rebuildForestInstances(camX, camZ) {
         pair.wood.instanceMatrix.needsUpdate = true;
         pair.leaves.instanceMatrix.needsUpdate = true;
         pair.leaves.instanceColor.needsUpdate = true;
+
+        // Габаритная сфера InstancedMesh кэшируется движком при первом расчёте
+        // (Frustum.intersectsObject считает её лениво и больше не пересчитывает).
+        // Инстансы перезаписаны — сферу нужно сбросить, иначе отсечение по фрустуму
+        // работает по старому набору деревьев: вдали от места первой сборки лес
+        // целиком пропадает и появляется при повороте камеры.
+        pair.wood.boundingSphere = null;
+        pair.leaves.boundingSphere = null;
     }
 
     if (s.bushes) {
         s.bushes.count = bushCount;
         s.bushes.instanceMatrix.needsUpdate = true;
+        s.bushes.boundingSphere = null;
     }
 
     s.appliedRadius = forestDrawRadiusM;
