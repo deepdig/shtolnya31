@@ -1107,11 +1107,11 @@ function isNearRoad(x, z, minDistance = 6.5) {
     return false;
 }
 
-// Асфальт: бесшовная процедурная текстура (RepeatWrapping по обеим осям).
-// Цвет и форму дороги задаёт шейдер ландшафта (applyRoadPaint): колея,
-// светлая середина и обочина считаются по расстоянию до оси дороги,
-// поэтому в текстуре только зерно/крошка.
-function createAsphaltTexture() {
+// Дорожное зерно: бесшовная процедурная текстура (RepeatWrapping по обеим осям).
+// Цвет и структуру покрытия задаёт шейдер ландшафта (applyRoadPaint): грунт,
+// колея и обочина считаются по расстоянию до оси дороги, поэтому в текстуре
+// только нейтральная (почти белая) крошка/пятна, без своего цвета.
+function createRoadGrainTexture() {
     const canvas = document.createElement('canvas');
     canvas.width = 256;
     canvas.height = 256;
@@ -1149,7 +1149,7 @@ function createAsphaltTexture() {
     return tex;
 }
 
-const asphaltTex = createAsphaltTexture();
+const roadGrainTex = createRoadGrainTexture();
 
 // Дорога больше не объект: её рисует шейдер ландшафта (см. applyRoadPaint).
 // Здесь остаётся только осевая линия: по ней считаются полка, обход деревьев
@@ -1194,7 +1194,7 @@ const roadUniforms = {
     uRoadBboxSize:  { value: 1 },
     uRoadMaxDist:   { value: ROAD_SDF_MAX_DIST },
     uRoadHalfWidth: { value: ROAD_HALF_WIDTH_M },
-    uRoadAsphalt:   { value: asphaltTex },
+    uRoadGrain:     { value: roadGrainTex },
     uRoadEnabled:   { value: 0 }
 };
 
@@ -1300,30 +1300,57 @@ function applyRoadPaint(material) {
             uniform float uRoadBboxSize;
             uniform float uRoadMaxDist;
             uniform float uRoadHalfWidth;
-            uniform sampler2D uRoadAsphalt;
-            uniform float uRoadEnabled;`)
+            uniform sampler2D uRoadGrain;
+            uniform float uRoadEnabled;
+
+            // Детерминированный шум по миру — для рваной кромки грунтовки
+            float roadHash(vec2 p) {
+                p = fract(p * vec2(123.34, 456.21));
+                p += dot(p, p + 45.32);
+                return fract(p.x * p.y);
+            }
+            float roadNoise(vec2 p) {
+                vec2 i = floor(p);
+                vec2 f = fract(p);
+                f = f * f * (3.0 - 2.0 * f);
+                return mix(
+                    mix(roadHash(i), roadHash(i + vec2(1.0, 0.0)), f.x),
+                    mix(roadHash(i + vec2(0.0, 1.0)), roadHash(i + vec2(1.0, 1.0)), f.x),
+                    f.y
+                );
+            }`)
             .replace('#include <color_fragment>', `#include <color_fragment>
-            // Дорога: мировое поле расстояний до оси + зерно асфальта по миру.
+            // Дорога: мировое поле расстояний до оси + грунтовое покрытие.
             // Все переменные в области main, roughness-патч ниже их использует.
             vec2 roadUv = (vRoadXZ - uRoadBboxMin) / max(uRoadBboxSize, 1.0);
             float roadInBox = step(0.0, roadUv.x) * step(roadUv.x, 1.0) *
                               step(0.0, roadUv.y) * step(roadUv.y, 1.0) * uRoadEnabled;
-            float roadDist = texture2D(uRoadSdf, clamp(roadUv, 0.0, 1.0)).r * uRoadMaxDist;
+            float roadDistRaw = texture2D(uRoadSdf, clamp(roadUv, 0.0, 1.0)).r * uRoadMaxDist;
+
+            // Рваная кромка: сдвигаем порог на ±0.7 м шумом по миру,
+            // чтобы край не был идеальной кривой как у асфальта
+            float roadEdgeNoise = (roadNoise(vRoadXZ * 0.35) - 0.5) * 0.6;
+            float roadDist = roadDistRaw - roadEdgeNoise;
             float roadMask = (1.0 - smoothstep(uRoadHalfWidth - 0.35, uRoadHalfWidth + 0.35, roadDist)) * roadInBox;
-            float roadShoulder = (1.0 - smoothstep(uRoadHalfWidth, uRoadHalfWidth + 2.5, roadDist)) * roadInBox;
+            float roadShoulder = (1.0 - smoothstep(uRoadHalfWidth, uRoadHalfWidth + 8.5, roadDist)) * roadInBox;
 
-            // Обочина: припылённая кромка, растворяется в грунте
-            diffuseColor.rgb *= mix(1.0, 0.86, roadShoulder * 0.55);
+            // Обочина: пыль и выбитый грунт, растворяется в траве
+            vec3 roadDust = vec3(0.130, 0.105, 0.078);
+            diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * 0.90 + roadDust * 0.45, roadShoulder * 0.8);
 
-            // Асфальт: зерно по миру + колея и светлая середина по расстоянию до оси
-            float roadAcross = clamp(roadDist / uRoadHalfWidth, 0.0, 1.0);
-            vec3 roadGrain = texture2D(uRoadAsphalt, vRoadXZ * 0.22).rgb;
-            float roadTrack = smoothstep(0.20, 0.36, roadAcross) * (1.0 - smoothstep(0.58, 0.76, roadAcross));
-            float roadCrown = 1.0 - smoothstep(0.0, 0.34, roadAcross);
-            vec3 roadColor = roadGrain * vec3(0.072, 0.069, 0.063) * (1.0 - roadTrack * 0.26 + roadCrown * 0.09);
+            // Грунт: цвет почвы + крупные пятна укатанного/рыхлого + мелкое зерно
+            float roadAcross = clamp(roadDistRaw / uRoadHalfWidth, 0.0, 1.0);
+            float roadRut = smoothstep(0.18, 0.40, roadAcross) * (1.0 - smoothstep(0.66, 0.88, roadAcross));
+            float roadCentre = 1.0 - smoothstep(0.05, 0.24, roadAcross);
+            vec3 roadDirt = vec3(0.180, 0.142, 0.098);
+            float roadPatch = texture2D(uRoadGrain, vRoadXZ * 0.045).r;
+            float roadGrain = texture2D(uRoadGrain, vRoadXZ * 0.22).r;
+            vec3 roadColor = roadDirt * (0.90 + 0.90 * (roadPatch - 0.86)) * (0.96 + 0.70 * (roadGrain - 0.86));
+            // Укатанная колея светлее и глаже, рыхлая середина темнее
+            roadColor *= 1.0 + roadRut * 0.16 - roadCentre * 0.12;
             diffuseColor.rgb = mix(diffuseColor.rgb, roadColor, roadMask);`)
             .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
-            roughnessFactor *= 1.0 - roadMask * 0.12;`);
+            roughnessFactor = min(1.0, roughnessFactor + roadMask * 0.05);`);
     };
     material.needsUpdate = true;
 }
