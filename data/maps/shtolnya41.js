@@ -411,7 +411,7 @@ window.DUNGEON_CONFIG = {
         112
       ],
       "withLadder": true,
-      "label": "Новая шахта"
+      "label": "Вентиляционная шахта"
     },
     {
       "id": "sh1",
@@ -422,7 +422,7 @@ window.DUNGEON_CONFIG = {
         112
       ],
       "withLadder": true,
-      "label": "Новая шахта"
+      "label": "Вентиляционная шахта"
     }
   ],
   "oreSources": [
