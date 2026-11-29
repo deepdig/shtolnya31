@@ -33,6 +33,9 @@
         #status { font-size: 11px; color: #6a9955; text-align: center; min-height: 14px; }
         #zoom-info { font-size: 11px; color: #aaa; text-align: center; }
         #settings-info { font-size: 11px; color: #888; text-align: center; margin-top: 8px; line-height: 1.5; background: #1a1a1a; padding: 6px; border-radius: 4px; }
+        #source-info { font-size: 11px; color: #6ba3d9; margin-top: 8px; line-height: 1.5; background: #141b26; border: 1px solid #22334a; padding: 6px; border-radius: 4px; }
+        #source-info.warn { color: #f4c271; border-color: #5a4520; background: #241d12; }
+        select { width: 100%; background: #1e1e1e; color: #ddd; border: 1px solid #555; padding: 6px; border-radius: 4px; font-size: 13px; box-sizing: border-box; }
         .fog-section { background: #16202e; border: 1px solid #2a3f5f; border-radius: 4px; padding: 8px; margin-top: 8px; }
         .fog-section .fog-title { font-size: 11px; color: #6ba3d9; text-transform: uppercase; margin-bottom: 6px; letter-spacing: 0.5px; }
         #start-panel, #forest-panel, #adit-panel { background: #1a2332; border: 1px solid #2a4060; border-radius: 4px; padding: 10px; display: none; margin-top: 8px; }
@@ -76,6 +79,12 @@
             <label>Скорость: <span id="val-speed">5</span>
                 <input type="range" id="brush-speed" min="1" max="20" value="5">
             </label>
+            <label style="margin-top: 6px;">Сохранение гребней: <span id="val-ridge">0</span>%
+                <input type="range" id="ridge-boost" min="0" max="40" value="0" disabled>
+            </label>
+            <div style="font-size:11px; color:#777; line-height:1.4;">
+                Работает при сжатии источника больше 2× (крупнее 1024 px).
+            </div>
         </div>
 
         <div>
@@ -102,6 +111,8 @@
                 </label>
             </div>
             <div id="settings-info"></div>
+            <button onclick="normalizeHeightRange()" style="width:100%; margin-top:8px; font-size:12px;">📐 Весь диапазон 8 бит</button>
+            <div id="source-info">Источник карты высот не загружен</div>
         </div>
 
         <div>
@@ -194,6 +205,12 @@
             <input type="file" id="file-heightmap-js" accept=".js">
             <label class="load-label" for="file-objects-js">📂 Загрузить map_objects.js / forest_data.js</label>
             <input type="file" id="file-objects-js" accept=".js">
+            <label style="font-size:12px; margin-top:6px;">Подгонка неквадратного источника
+                <select id="fit-mode">
+                    <option value="stretch">Растянуть в квадрат</option>
+                    <option value="crop">Обрезать до квадрата</option>
+                </select>
+            </label>
         </div>
 
         <div>
@@ -202,7 +219,11 @@
                 <button onclick="exportHeightmapJS()" style="background:#2d5016; border-color:#4a7a24;">💾 Рельеф</button>
                 <button onclick="exportObjectsJS()" style="background:#2d5016; border-color:#4a7a24;">💾 Объекты</button>
                 <button onclick="exportForestJS()" style="background:#1a4028; border-color:#2a6040;">🌲 Лес</button>
+                <button onclick="exportDetailJS()" style="background:#1a3a52; border-color:#2a5a80;">🔎 Детализация</button>
             </div>
+            <label style="flex-direction: row; align-items: center; gap: 6px; margin-top: 8px; font-size: 12px;">
+                <input type="checkbox" id="height-16bit" style="width:auto;"> 16-бит высоты (R+G)
+            </label>
             <button onclick="clearAll()" style="width:100%; margin-top:10px;">Очистить всё</button>
             <div id="status"></div>
         </div>
@@ -395,8 +416,13 @@
         }
 
         function centerView() {
-            zoom = 1;
-            panX = (container.clientWidth - SIZE * zoom) / 2;
+            const pad = 24; // отступ от краёв
+            const fit = Math.min(
+                (container.clientWidth  - pad * 2) / SIZE,
+                (container.clientHeight - pad * 2) / SIZE
+            );
+            zoom = Math.max(0.3, Math.min(10, fit));
+            panX = (container.clientWidth  - SIZE * zoom) / 2;
             panY = (container.clientHeight - SIZE * zoom) / 2;
             applyTransform();
         }
@@ -550,14 +576,21 @@
         });
 
         // === ПАРАМЕТРЫ МИРА ===
+        // isFinite, а не ||: ноль — допустимое значение (мин. высота 0 м),
+        // иначе он превращался в 500 м и карта уезжала по высоте.
+        function numField(id, fallback) {
+            const v = parseFloat(document.getElementById(id).value);
+            return isFinite(v) ? v : fallback;
+        }
+
         function getWorldSettings() {
             return {
-                worldSizeKm: parseFloat(document.getElementById('world-size-km').value) || 9,
-                minHeightM:  parseFloat(document.getElementById('min-height-m').value) || 500,
-                maxHeightM:  parseFloat(document.getElementById('max-height-m').value) || 1400,
-                fogMinM:     parseFloat(document.getElementById('fog-min-m').value) || 800,
-                fogMaxM:     parseFloat(document.getElementById('fog-max-m').value) || 1600,
-                fogDensity:  parseFloat(document.getElementById('fog-density').value) || 0.75,
+                worldSizeKm: numField('world-size-km', 9),
+                minHeightM:  numField('min-height-m', 0),
+                maxHeightM:  numField('max-height-m', 1400),
+                fogMinM:     numField('fog-min-m', 800),
+                fogMaxM:     numField('fog-max-m', 1600),
+                fogDensity:  numField('fog-density', 0.75),
                 geo:         readGeoLatLng()
             };
         }
@@ -576,6 +609,7 @@
                 if (isFinite(fields[id])) document.getElementById(id).value = fields[id];
             });
             if (s.geo) setGeoInputs(s.geo);
+            document.getElementById('height-16bit').checked = s.heightEncoding === '16bit';
             updateSettingsInfo();
         }
 
@@ -795,6 +829,11 @@
             brushSpeed = parseInt(e.target.value);
             document.getElementById('val-speed').innerText = brushSpeed;
         });
+        document.getElementById('ridge-boost').addEventListener('input', (e) => {
+            ridgeBoost = Math.min(0.4, (parseFloat(e.target.value) || 0) / 100);
+            document.getElementById('val-ridge').innerText = e.target.value;
+            if (heightSource) applyRidgeBoost();
+        });
         document.getElementById('forest-density').addEventListener('input', (e) => {
             forestDensity = parseFloat(e.target.value);
             document.getElementById('val-forest-density').innerText = forestDensity.toFixed(2);
@@ -965,36 +1004,66 @@
         });
 
         // === РЕЛЬЕФ ===
+        // Высоты держим во Float32Array в единицах 0..255 карты высот: мазки кистью
+        // не квантуются на каждом движении мыши, в 8 бит переводим при отрисовке
+        // и экспорте. Иначе повторные мазки дают ступеньки — при диапазоне 1400 м
+        // одна единица яркости это 5.5 м.
+        let heightF32 = new Float32Array(SIZE * SIZE);
+        let heightSource = null;
+        let ridgeBoost = 0;
+
+        function heightToByte(v) {
+            return v <= 0 ? 0 : (v >= 255 ? 255 : Math.round(v));
+        }
+
+        function redrawBase() {
+            const imgData = ctxBase.createImageData(SIZE, SIZE);
+            const data = imgData.data;
+            for (let i = 0, n = SIZE * SIZE; i < n; i++) {
+                const v = heightToByte(heightF32[i]);
+                const p = i * 4;
+                data[p] = data[p + 1] = data[p + 2] = v;
+                data[p + 3] = 255;
+            }
+            ctxBase.putImageData(imgData, 0, 0);
+        }
+
         function getPixelHeight(x, y) {
             if (x < 0 || x >= SIZE || y < 0 || y >= SIZE) return 0;
-            return ctxBase.getImageData(x, y, 1, 1).data[0];
+            return heightToByte(heightF32[y * SIZE + x]);
         }
 
         function paintTerrain(cx, cy) {
-            const imgData = ctxBase.getImageData(0, 0, SIZE, SIZE);
-            const data = imgData.data;
             const startX = Math.max(0, cx - brushSize);
             const endX = Math.min(SIZE, cx + brushSize);
             const startY = Math.max(0, cy - brushSize);
             const endY = Math.min(SIZE, cy + brushSize);
+            if (endX <= startX || endY <= startY) return;
+
             const dir = currentTool === 'raise' ? 1 : -1;
+            const w = endX - startX, h = endY - startY;
+            const imgData = ctxBase.createImageData(w, h);
+            const data = imgData.data;
 
             for (let y = startY; y < endY; y++) {
                 for (let x = startX; x < endX; x++) {
                     const dx = x - cx, dy = y - cy;
                     const dist = Math.sqrt(dx * dx + dy * dy);
+                    const idx = y * SIZE + x;
                     if (dist <= brushSize) {
                         let f = 1 - dist / brushSize;
                         f = f * f * (3 - 2 * f);
-                        const idx = (y * SIZE + x) * 4;
-                        let val = data[idx] + dir * f * brushSpeed;
+                        let val = heightF32[idx] + dir * f * brushSpeed;
                         val = Math.max(0, Math.min(255, val));
-                        data[idx] = data[idx+1] = data[idx+2] = val;
-                        data[idx+3] = 255;
+                        heightF32[idx] = val;
                     }
+                    const p = ((y - startY) * w + (x - startX)) * 4;
+                    const v = heightToByte(heightF32[idx]);
+                    data[p] = data[p + 1] = data[p + 2] = v;
+                    data[p + 3] = 255;
                 }
             }
-            ctxBase.putImageData(imgData, 0, 0);
+            ctxBase.putImageData(imgData, startX, startY);
         }
 
         // === ЛЕС (кисть) ===
@@ -1273,19 +1342,227 @@
             }
         }
 
-        // === ЗАГРУЗКА ===
+        // === ЗАГРУЗКА КАРТЫ ВЫСОТ ===
+        // Источник бывает любого размера (512, 2048, 8192, 16384) и не всегда квадратный.
+        // Сжимаем каскадом уменьшения в 2× (box-фильтр): один drawImage при 16:1
+        // теряет гребни и алиасит их, из-за чего рельеф выглядит «мыльным».
+        const REF_RES = 2048;          // эталон 4×4 на ячейку: метрики и локальные пики
+        const DETAIL_ZERO_BYTE = 128;  // 128 = 0 м в остатке детализации
+        const DETAIL_SCALE_BYTE = 127; // 127 шагов на ±DETAIL_RANGE_M
+        const DETAIL_RANGE_M = 30;
+
+        function createCanvas(w, h) {
+            const c = document.createElement('canvas');
+            c.width = w;
+            c.height = h;
+            return c;
+        }
+
+        async function drawResized(source, sx, sy, sw, sh, dw, dh, requireBitmap) {
+            if (typeof createImageBitmap === 'function') {
+                try {
+                    const bmp = await createImageBitmap(source, sx, sy, sw, sh,
+                        { resizeWidth: dw, resizeHeight: dh, resizeQuality: 'high' });
+                    const c = createCanvas(dw, dh);
+                    c.getContext('2d').drawImage(bmp, 0, 0);
+                    if (bmp.close) bmp.close();
+                    return c;
+                } catch (err) {
+                    // createImageBitmap не умеет такой источник или размер — ручной путь
+                }
+            }
+            if (requireBitmap) return null;
+            const c = createCanvas(dw, dh);
+            const ctx = c.getContext('2d');
+            ctx.imageSmoothingEnabled = true;
+            ctx.imageSmoothingQuality = 'high';
+            ctx.drawImage(source, sx, sy, sw, sh, 0, 0, dw, dh);
+            return c;
+        }
+
+        // Основной путь — одно масштабирование в createImageBitmap: оно считается
+        // вне главного потока, само выбирает фильтр и не требует промежуточных
+        // canvas размером с источник (8192² RGBA — это 268 МБ).
+        // Запасной путь — каскад 2× в старых движках без createImageBitmap.
+        async function rasterize(source, rect, dstW, dstH) {
+            const scaled = await drawResized(source, rect.sx, rect.sy, rect.sw, rect.sh, dstW, dstH, true);
+            if (scaled) return scaled;
+
+            let cur = source, sx = rect.sx, sy = rect.sy, sw = rect.sw, sh = rect.sh;
+            const limit = Math.max(dstW, dstH) * 2;
+            for (let i = 0; i < 8 && Math.max(sw, sh) > limit; i++) {
+                const nw = Math.max(dstW, Math.round(sw / 2));
+                const nh = Math.max(dstH, Math.round(sh / 2));
+                cur = await drawResized(cur, sx, sy, sw, sh, nw, nh);
+                sx = 0; sy = 0; sw = nw; sh = nh;
+            }
+            return drawResized(cur, sx, sy, sw, sh, dstW, dstH);
+        }
+
+        function grayscaleOf(canvas) {
+            const w = canvas.width, h = canvas.height;
+            const data = canvas.getContext('2d', { willReadFrequently: true })
+                .getImageData(0, 0, w, h).data;
+            const out = new Float32Array(w * h);
+            for (let i = 0; i < out.length; i++) out[i] = data[i * 4];
+            return out;
+        }
+
+        function bilinearGrid(grid, w, h, fx, fy) {
+            const x = Math.max(0, Math.min(w - 1, fx));
+            const y = Math.max(0, Math.min(h - 1, fy));
+            const x0 = Math.floor(x), y0 = Math.floor(y);
+            const x1 = Math.min(w - 1, x0 + 1), y1 = Math.min(h - 1, y0 + 1);
+            const tx = x - x0, ty = y - y0;
+            const top = grid[y0 * w + x0] * (1 - tx) + grid[y0 * w + x1] * tx;
+            const bottom = grid[y1 * w + x0] * (1 - tx) + grid[y1 * w + x1] * tx;
+            return top * (1 - ty) + bottom * ty;
+        }
+
+        // Отклонение сетки от эталонного среднего ячейки: RMS и максимум в единицах 0..255.
+        // Сравниваем именно со средним блока источника (это и есть высота ячейки
+        // на местности), а не с точечной выборкой — точечная даёт ложный «0» у
+        // подгонки с выбросом центрального пикселя.
+        function gridErrorAgainstMean(grid, mean) {
+            let sum = 0, max = 0;
+            for (let i = 0; i < mean.length; i++) {
+                const d = grid[i] - mean[i];
+                sum += d * d;
+                if (Math.abs(d) > max) max = Math.abs(d);
+            }
+            return { rms: Math.sqrt(sum / mean.length), max };
+        }
+
+        function applyRidgeBoost() {
+            if (!heightSource) return;
+            const avg = heightSource.avg;
+            const peak = heightSource.peak;
+            if (!peak || ridgeBoost <= 0) {
+                heightF32.set(avg);
+            } else {
+                for (let i = 0; i < heightF32.length; i++) {
+                    heightF32[i] = avg[i] + (peak[i] - avg[i]) * ridgeBoost;
+                }
+            }
+            redrawBase();
+        }
+
+        async function applyHeightmapImage(img) {
+            const srcW = img.naturalWidth || img.width;
+            const srcH = img.naturalHeight || img.height;
+            if (!srcW || !srcH) { setStatus("❌ Не изображение", true); return; }
+
+            const s = getWorldSettings();
+            const stepM = (s.maxHeightM - s.minHeightM) / 255;
+            const crop = document.getElementById('fit-mode').value === 'crop';
+            let rect = { sx: 0, sy: 0, sw: srcW, sh: srcH };
+            if (crop) {
+                const side = Math.min(srcW, srcH);
+                rect = { sx: (srcW - side) / 2, sy: (srcH - side) / 2, sw: side, sh: side };
+            }
+
+            setStatus(`⏳ Подгонка ${srcW}×${srcH}…`);
+
+            const grid = grayscaleOf(await rasterize(img, rect, SIZE, SIZE));
+
+            const compressed = Math.max(srcW, srcH) > SIZE * 2;
+            let ref = null, peak = null, cellMean = null;
+            if (compressed) {
+                ref = grayscaleOf(await rasterize(img, rect, REF_RES, REF_RES));
+                const block = REF_RES / SIZE;
+                peak = new Float32Array(SIZE * SIZE);
+                cellMean = new Float32Array(SIZE * SIZE);
+                for (let y = 0; y < SIZE; y++) {
+                    const row0 = y * block;
+                    for (let x = 0; x < SIZE; x++) {
+                        const col0 = x * block;
+                        let m = 0, sum = 0;
+                        for (let yy = 0; yy < block; yy++) {
+                            const row = (row0 + yy) * REF_RES + col0;
+                            for (let xx = 0; xx < block; xx++) {
+                                const v = ref[row + xx];
+                                if (v > m) m = v;
+                                sum += v;
+                            }
+                        }
+                        peak[y * SIZE + x] = m;
+                        cellMean[y * SIZE + x] = sum / (block * block);
+                    }
+                }
+            }
+
+            heightSource = {
+                srcW, srcH, rect, crop,
+                avg: grid, peak, cellMean, compressed, ref, refRes: REF_RES,
+                residual: null, detailGrid: null, detailRes: 0
+            };
+
+            // Остаток детализации: источник минус сетка редактора. 2048² для крупных
+            // источников, 1024² для средних; для источника ≤ 1024 px он не нужен.
+            const srcMin = Math.min(srcW, srcH);
+            heightSource.detailRes = srcMin >= 2048 ? 2048 : (srcMin >= 1024 ? 1024 : 0);
+            if (heightSource.detailRes) {
+                const n = heightSource.detailRes;
+                const detail = grayscaleOf(await rasterize(img, rect, n, n));
+                const residual = new Float32Array(n * n);
+                const scale = SIZE / n;
+                for (let y = 0; y < n; y++) {
+                    for (let x = 0; x < n; x++) {
+                        const base = bilinearGrid(grid, SIZE, SIZE,
+                            (x + 0.5) * scale - 0.5, (y + 0.5) * scale - 0.5);
+                        residual[y * n + x] = detail[y * n + x] - base;
+                    }
+                }
+                heightSource.residual = residual;
+                heightSource.detailGrid = detail;
+            }
+
+            ridgeBoost = Math.min(0.4, (parseFloat(document.getElementById('ridge-boost').value) || 0) / 100);
+            applyRidgeBoost();
+            document.getElementById('ridge-boost').disabled = !compressed;
+
+            // Точность сетки относительно среднего высот ячейки в источнике:
+            // честная мера того, сколько рельефа потерялось при сжатии.
+            let metrics = '<span style="color:#888;">Источник ≤ 1024 px — сжатия почти нет</span>';
+            if (cellMean) {
+                const meanErr = gridErrorAgainstMean(grid, cellMean);
+                metrics = `Ошибка к среднему ячейки: RMS ${(meanErr.rms * stepM).toFixed(1)} м, ` +
+                    `макс ${(meanErr.max * stepM).toFixed(0)} м`;
+            }
+
+            const worldM = s.worldSizeKm * 1000;
+            const ratio = Math.max(srcW, srcH) / SIZE;
+            const aspect = srcW / srcH;
+            let aspectHtml = '';
+            if (Math.abs(aspect - 1) > 0.02) {
+                const geo = getGeoModel();
+                const expected = geo ? geo.widthM / geo.heightM : 1;
+                const mismatch = Math.abs(aspect - expected) / expected > 0.02;
+                aspectHtml = mismatch
+                    ? `<br><span style="color:#f4c271;">⚠ ${srcW}×${srcH} (${aspect.toFixed(3)}:1) не совпадает с bbox (${expected.toFixed(3)}:1) — ${crop ? 'обрезано' : 'растянуто'}</span>`
+                    : '<br>Соотношение сторон совпадает с топопривязкой';
+            }
+
+            const info = document.getElementById('source-info');
+            info.className = '';
+            info.innerHTML =
+                `Источник: ${srcW}×${srcH} (${(worldM / rect.sw).toFixed(2)}×${(worldM / rect.sh).toFixed(2)} м/пикс), сжатие ${ratio.toFixed(1)}:1<br>` +
+                `Сетка: ${SIZE}×${SIZE} (${(worldM / SIZE).toFixed(1)} м/ячейка)<br>` +
+                metrics + aspectHtml +
+                (heightSource.residual
+                    ? `<br><span style="color:#7dc97a;">Детализация ${heightSource.detailRes}×${heightSource.detailRes} готова к экспорту</span>`
+                    : '<br><span style="color:#888;">Детализация не создана (источник ≤ 1024 px)</span>');
+
+            setStatus(`✅ ${srcW}×${srcH} → ${SIZE}×${SIZE}`);
+        }
+
         document.getElementById('file-heightmap-png').addEventListener('change', (e) => {
             const file = e.target.files[0];
             if (!file) return;
             const reader = new FileReader();
             reader.onload = (evt) => {
                 const img = new Image();
-                img.onload = () => {
-                    ctxBase.fillStyle = '#000';
-                    ctxBase.fillRect(0, 0, SIZE, SIZE);
-                    ctxBase.drawImage(img, 0, 0, SIZE, SIZE);
-                    setStatus(`✅ heightmap.png (${img.width}×${img.height})`);
-                };
+                img.onload = () => applyHeightmapImage(img);
                 img.onerror = () => setStatus("❌ Не изображение", true);
                 img.src = evt.target.result;
             };
@@ -1300,12 +1577,8 @@
                 if (!sandbox.HEIGHTMAP_SRC) { setStatus("❌ Нет HEIGHTMAP_SRC", true); return; }
                 if (sandbox.HEIGHTMAP_SETTINGS) applyWorldSettings(sandbox.HEIGHTMAP_SETTINGS);
                 const img = new Image();
-                img.onload = () => {
-                    ctxBase.fillStyle = '#000';
-                    ctxBase.fillRect(0, 0, SIZE, SIZE);
-                    ctxBase.drawImage(img, 0, 0, SIZE, SIZE);
-                    setStatus("✅ heightmap_data.js загружен");
-                };
+                img.onload = () => applyHeightmapImage(img);
+                img.onerror = () => setStatus("❌ Не удалось декодировать PNG", true);
                 img.src = sandbox.HEIGHTMAP_SRC;
             });
             e.target.value = '';
@@ -1388,15 +1661,137 @@
             const s = getWorldSettings();
             if (s.minHeightM >= s.maxHeightM) { alert("Мин. высота < макс."); return; }
             if (s.fogMinM >= s.fogMaxM) { alert("Туман: низ < верх"); return; }
-            const dataUrl = baseCanvas.toDataURL('image/png');
+
+            // 16-бит: R — старший байт, G — младший. Ступень падает с 5.5 м до 0.02 м,
+            // террасы на пологих склонах исчезают. Игра читает режим из настроек.
+            const use16 = document.getElementById('height-16bit').checked;
+            let dataUrl;
+            if (use16) {
+                const canvas = createCanvas(SIZE, SIZE);
+                const ctx = canvas.getContext('2d');
+                const imgData = ctx.createImageData(SIZE, SIZE);
+                const data = imgData.data;
+                for (let i = 0, n = SIZE * SIZE; i < n; i++) {
+                    const v16 = Math.round((Math.max(0, Math.min(255, heightF32[i])) / 255) * 65535);
+                    const p = i * 4;
+                    data[p] = (v16 >> 8) & 255;
+                    data[p + 1] = v16 & 255;
+                    data[p + 2] = 0;
+                    data[p + 3] = 255;
+                }
+                ctx.putImageData(imgData, 0, 0);
+                dataUrl = canvas.toDataURL('image/png');
+            } else {
+                redrawBase();
+                dataUrl = baseCanvas.toDataURL('image/png');
+            }
+
+            const settings = {
+                ...s,
+                heightEncoding: use16 ? '16bit' : '8bit',
+                sourceSize: heightSource ? [heightSource.srcW, heightSource.srcH] : null
+            };
             const content =
 `// Автоматически сгенерировано редактором карт.
 window.HEIGHTMAP_SRC = "${dataUrl}";
 
-window.HEIGHTMAP_SETTINGS = ${JSON.stringify(s, null, 4)};
+window.HEIGHTMAP_SETTINGS = ${JSON.stringify(settings, null, 4)};
 `;
             downloadFile(content, 'heightmap_data.js', 'application/javascript');
-            setStatus("✅ heightmap_data.js сохранён");
+            setStatus(`✅ heightmap_data.js сохранён (${use16 ? '16' : '8'} бит)`);
+        }
+
+        // Остаток детализации: источник минус сетка 512, знаковая 8-битная дельта.
+        // Игра накладывает его на нормаль ландшафта — микрозаливки и осыпи видны
+        // на 17-метровых гранях без роста числа треугольников.
+        function exportDetailJS() {
+            if (!heightSource || !heightSource.residual || !heightSource.detailRes) {
+                setStatus('❌ Детализация не создана: сначала загрузите источник крупнее 1024 px', true);
+                return;
+            }
+            const n = heightSource.detailRes;
+            const s = getWorldSettings();
+            const stepM = (s.maxHeightM - s.minHeightM) / 255;
+            const canvas = createCanvas(n, n);
+            const ctx = canvas.getContext('2d');
+            const imgData = ctx.createImageData(n, n);
+            const data = imgData.data;
+            const scale = SIZE / n;
+            let clipped = 0, maxAbs = 0, sum = 0;
+            for (let i = 0, total = n * n; i < total; i++) {
+                // Остаток считаем от текущей сетки высот (учитывает кисть,
+                // сохранение гребней и растяжку диапазона), а не от снимка при загрузке.
+                let units = heightSource.residual[i];
+                if (heightSource.detailGrid) {
+                    const px = i % n, py = (i / n) | 0;
+                    const base = bilinearGrid(heightF32, SIZE, SIZE,
+                        (px + 0.5) * scale - 0.5, (py + 0.5) * scale - 0.5);
+                    units = heightSource.detailGrid[i] - base;
+                }
+                const dm = units * stepM;
+                const abs = Math.abs(dm);
+                if (abs > maxAbs) maxAbs = abs;
+                sum += dm * dm;
+                let v = DETAIL_ZERO_BYTE + (dm / DETAIL_RANGE_M) * DETAIL_SCALE_BYTE;
+                if (v <= 0) { v = 1; clipped++; } else if (v >= 255) { v = 255; clipped++; }
+                const p = i * 4;
+                data[p] = data[p + 1] = data[p + 2] = Math.round(v);
+                data[p + 3] = 255;
+            }
+            ctx.putImageData(imgData, 0, 0);
+            const rms = Math.sqrt(sum / (n * n));
+            const content =
+`// Автоматически сгенерировано редактором карт (детализация рельефа).
+window.HEIGHTMAP_DETAIL_SRC = "${canvas.toDataURL('image/png')}";
+
+window.HEIGHTMAP_DETAIL_SETTINGS = {
+    "width": ${n},
+    "height": ${n},
+    "rangeM": ${DETAIL_RANGE_M},
+    "zeroByte": ${DETAIL_ZERO_BYTE},
+    "scaleByte": ${DETAIL_SCALE_BYTE},
+    "metersPerUnit": ${stepM.toFixed(6)},
+    "rmsM": ${rms.toFixed(3)},
+    "maxM": ${maxAbs.toFixed(3)},
+    "sourceSize": [${heightSource.srcW}, ${heightSource.srcH}]
+};
+`;
+            downloadFile(content, 'heightmap_detail.js', 'application/javascript');
+            setStatus(`✅ Детализация ${n}×${n}: RMS ${rms.toFixed(1)} м, отсечено ${(clipped / (n * n) * 100).toFixed(1)}%`);
+        }
+
+        // Растягивает занатые яркости на весь диапазон 0..255 и пропорционально
+        // сужает интервал высот: абсолютные отметки сохраняются, а точность
+        // квантования вырастает (5.5 м → меньше м на единицу).
+        function normalizeHeightRange() {
+            let vmin = 255, vmax = 0;
+            for (let i = 0; i < heightF32.length; i++) {
+                const v = heightF32[i];
+                if (v < vmin) vmin = v;
+                if (v > vmax) vmax = v;
+            }
+            if (vmax - vmin < 2) { setStatus('❌ Диапазон уже полный или карта плоская', true); return; }
+            const s = getWorldSettings();
+            const rangeM = s.maxHeightM - s.minHeightM;
+            const pxToM = (v) => s.minHeightM + (v / 255) * rangeM;
+            const newMin = Math.round(pxToM(vmin));
+            const newMax = Math.round(pxToM(vmax));
+            if (newMax - newMin < 10) { setStatus('❌ Слишком узкий диапазон для растяжки', true); return; }
+
+            const k = 255 / (vmax - vmin);
+            for (let i = 0; i < heightF32.length; i++) heightF32[i] = (heightF32[i] - vmin) * k;
+            if (heightSource) {
+                if (heightSource.peak) {
+                    const pk = heightSource.peak;
+                    for (let i = 0; i < pk.length; i++) pk[i] = (pk[i] - vmin) * k;
+                }
+                heightSource.avg = heightF32.slice();
+            }
+            redrawBase();
+            document.getElementById('min-height-m').value = newMin;
+            document.getElementById('max-height-m').value = newMax;
+            updateSettingsInfo();
+            setStatus(`✅ Диапазон 8 бит: ${newMin}–${newMax} м`);
         }
 
         function exportObjectsJS() {
@@ -1453,8 +1848,11 @@ window.FOREST_DATA = {
 
         function clearAll() {
             if (!confirm('Очистить карту и все объекты?')) return;
-            ctxBase.fillStyle = '#000';
-            ctxBase.fillRect(0, 0, SIZE, SIZE);
+            heightF32 = new Float32Array(SIZE * SIZE);
+            heightSource = null;
+            redrawBase();
+            document.getElementById('ridge-boost').disabled = true;
+            document.getElementById('source-info').innerHTML = 'Источник карты высот не загружен';
             mapObjects = [];
             currentRoadPoints = [];
             playerStart = null;

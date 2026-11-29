@@ -11,7 +11,7 @@
         #blocker { position: absolute; width: 100%; height: 100%; background-color: rgba(0,0,0,0.5); display: flex; justify-content: center; align-items: center; cursor: pointer; z-index: 10; }
         #instructions { color: white; text-align: center; background: rgba(0,0,0,0.7); padding: 20px; border-radius: 10px; }
         #hint { position: absolute; top: 55%; left: 50%; transform: translateX(-50%); color: #ffff66; text-shadow: 1px 1px 4px black; font-weight: bold; font-size: 18px; pointer-events: none; display: none; white-space: nowrap; }
-        #summitNotification { position: absolute; top: 28%; left: 50%; transform: translate(-50%, -50%) scale(0.9); color: #fff; background: rgba(0,0,0,0.78); padding: 22px 46px; border-radius: 14px; border: 2px solid #ffd700; font-size: 28px; font-weight: bold; text-shadow: 2px 2px 6px black; box-shadow: 0 0 30px rgba(255, 215, 0, 0.55); white-space: nowrap; opacity: 0; pointer-events: none; transition: opacity 0.8s ease, transform 0.8s ease; z-index: 100; }
+        #summitNotification { position: absolute; top: 28%; left: 50%; transform: translate(-50%, -50%) scale(0.9); color: #fff; background: rgba(0,0,0,0.1); padding: 22px 46px; border-radius: 14px; border: 2px solid #ffd700; font-size: 28px; font-weight: bold; text-shadow: 2px 2px 6px black; box-shadow: 0 0 30px rgba(255, 215, 0, 0.55); white-space: nowrap; opacity: 0; pointer-events: none; transition: opacity 0.8s ease, transform 0.8s ease; z-index: 100; }
         #summitNotification.show { opacity: 1; transform: translate(-50%, -50%) scale(1); }
         #loading { position: absolute; top: 10%; left: 50%; transform: translate(-50%, -50%); color: white; font-size: 24px; z-index: 20; }
         #renderPanel { position: absolute; left: 16px; bottom: 16px; z-index: 30; width: 230px; padding: 12px 14px; border-radius: 10px; background: rgba(18,24,22,0.72); color: #eef2f0; font-size: 12px; line-height: 1.45; backdrop-filter: blur(6px); user-select: none; -webkit-user-select: none; }
@@ -64,6 +64,7 @@
     <script src="data/maps/map_objects.js"></script>
     <script src="data/maps/forest_data.js"></script>
     <script src="data/maps/heightmap_data.js"></script>
+    <script src="data/maps/heightmap_detail.js"></script>
 
 <script>
 // ============================================================
@@ -299,8 +300,19 @@ scene.add(dirLight);
 // 2. ЛАНДШАФТ ИЗ КАРТЫ ВЫСОТ
 // ============================================================
 const SEGMENTS = 512;
+// 16-битные высоты (heightmap_data.js: heightEncoding = "16bit"): R — старший байт, G — младший
+const HEIGHT_ENCODING_16 = worldSettings.heightEncoding === '16bit';
 let terrainHeightData = null;
 let terrainMesh = null;
+
+// Высота пикселя карты в 0..1. 8 бит — только R (как раньше), 16 бит — R старший
+// байт, G младший: редактор пишет их при включённой опции «16-бит высоты».
+function heightPixelValue(idx) {
+    if (HEIGHT_ENCODING_16) {
+        return (terrainHeightData[idx] * 256 + terrainHeightData[idx + 1]) / 65535;
+    }
+    return terrainHeightData[idx] / 255;
+}
 
 function getActualTerrainHeight(x, z) {
     if (!terrainHeightData) return MIN_HEIGHT_M;
@@ -318,19 +330,16 @@ function getActualTerrainHeight(x, z) {
     const tx = px - x0;
     const ty = py - y0;
 
-    const getPixel = (cx, cy) => {
-        const idx = (cy * SEGMENTS + cx) * 4;
-        return terrainHeightData[idx];
-    };
-
-    const h00 = getPixel(x0, y0), h10 = getPixel(x1, y0);
-    const h01 = getPixel(x0, y1), h11 = getPixel(x1, y1);
+    const h00 = heightPixelValue((y0 * SEGMENTS + x0) * 4);
+    const h10 = heightPixelValue((y0 * SEGMENTS + x1) * 4);
+    const h01 = heightPixelValue((y1 * SEGMENTS + x0) * 4);
+    const h11 = heightPixelValue((y1 * SEGMENTS + x1) * 4);
 
     const top    = h00 * (1 - tx) + h10 * tx;
     const bottom = h01 * (1 - tx) + h11 * tx;
-    const pixelValue = top * (1 - ty) + bottom * ty;
+    const value = top * (1 - ty) + bottom * ty;
 
-    return MIN_HEIGHT_M + (pixelValue / 255) * HEIGHT_RANGE_M;
+    return MIN_HEIGHT_M + value * HEIGHT_RANGE_M;
 }
 
 function loadHeightmap() {
@@ -420,7 +429,125 @@ function buildTerrain() {
 
     applyHeightFog(terrainMaterial);
     applyRoadPaint(terrainMaterial);
+    applyTerrainDetail(terrainMaterial);
 }
+
+// ============================================================
+// 2b. ДЕТАЛИЗАЦИЯ РЕЛЬЕФА (остаток исходной карты высот)
+// ============================================================
+// heightmap_detail.js содержит знаковый остаток «источник − сетка 512»:
+// серый 128 = 0 м, один шаг = rangeM / 127. Шейдер считает по нему микро-наклон
+// и подмешивает к нормали ландшафта: 17.6-метровые грани получают затенение
+// промоин и осыпей, но число треугольников не растёт.
+const detailSettings = window.HEIGHTMAP_DETAIL_SETTINGS || null;
+const DETAIL_RANGE_M = detailSettings ? (detailSettings.rangeM ?? 30) : 30;
+const DETAIL_ZERO_BYTE = detailSettings ? (detailSettings.zeroByte ?? 128) : 128;
+const DETAIL_SCALE_BYTE = detailSettings ? (detailSettings.scaleByte ?? 127) : 127;
+
+// Нейтральный 1×1 (128 = 0 м): пока текстура не загружена, сэмплер не пустой,
+// а uDetailEnabled = 0 выключает весь блок в шейдере.
+const neutralDetailTex = new THREE.DataTexture(
+    new Uint8Array([128, 128, 128, 255]), 1, 1, THREE.RGBAFormat, THREE.UnsignedByteType
+);
+neutralDetailTex.needsUpdate = true;
+
+const detailUniforms = {
+    uDetailTex:      { value: neutralDetailTex },
+    uDetailEnabled:  { value: 0 },
+    uDetailStrength: { value: 0.55 },
+    uDetailRangeM:   { value: DETAIL_RANGE_M },
+    uDetailZero:     { value: DETAIL_ZERO_BYTE / 255 },
+    uDetailScale:    { value: DETAIL_SCALE_BYTE / 255 },
+    uDetailSize:     { value: new THREE.Vector2(1, 1) },
+    uTerrainSize:    { value: TERRAIN_SIZE_M }
+};
+
+function applyTerrainDetail(material) {
+    const prevCompile = material.onBeforeCompile;
+    material.onBeforeCompile = (shader, rendererRef) => {
+        if (prevCompile) prevCompile(shader, rendererRef);
+
+        Object.assign(shader.uniforms, detailUniforms);
+
+        shader.vertexShader = shader.vertexShader
+            .replace('#include <common>', '#include <common>\nvarying vec2 vDetailXZ;')
+            .replace('#include <begin_vertex>',
+                '#include <begin_vertex>\n\tvDetailXZ = (modelMatrix * vec4(transformed, 1.0)).xz;');
+
+        shader.fragmentShader = shader.fragmentShader
+            .replace('#include <common>', `#include <common>
+            varying vec2 vDetailXZ;
+            uniform sampler2D uDetailTex;
+            uniform float uDetailEnabled;
+            uniform float uDetailStrength;
+            uniform float uDetailRangeM;
+            uniform float uDetailZero;
+            uniform float uDetailScale;
+            uniform vec2 uDetailSize;
+            uniform float uTerrainSize;
+
+            // Высота остатка в метрах в точке uv (0…1 по миру)
+            float detailHeight(vec2 uv) {
+                float b = texture2D(uDetailTex, clamp(uv, 0.0, 1.0)).r;
+                return (b - uDetailZero) / max(uDetailScale, 1e-4) * uDetailRangeM;
+            }
+`)
+            .replace('#include <normal_fragment_begin>', `#include <normal_fragment_begin>
+            // Микро-наклон по остатку детализации. normal здесь во view-space,
+            // поэтому наклон, посчитанный по мировым XZ, переводим viewMatrix.
+            if (uDetailEnabled > 0.5) {
+                vec2 dUv = (vDetailXZ + vec2(uTerrainSize * 0.5)) / uTerrainSize;
+                vec2 texel = 1.0 / uDetailSize;
+                float hL = detailHeight(dUv - vec2(texel.x, 0.0));
+                float hR = detailHeight(dUv + vec2(texel.x, 0.0));
+                float hD = detailHeight(dUv - vec2(0.0, texel.y));
+                float hU = detailHeight(dUv + vec2(0.0, texel.y));
+                float stepX = uTerrainSize / uDetailSize.x * 2.0;
+                float stepZ = uTerrainSize / uDetailSize.y * 2.0;
+                vec2 slope = clamp(vec2((hR - hL) / stepX, (hU - hD) / stepZ), -1.5, 1.5);
+                vec3 detailDir = vec3(-slope.x, 0.0, -slope.y) * uDetailStrength;
+                normal = normalize(normal + (viewMatrix * vec4(detailDir, 0.0)).xyz);
+            }`);
+    };
+    material.needsUpdate = true;
+}
+
+function loadTerrainDetail() {
+    if (!window.HEIGHTMAP_DETAIL_SRC || !detailSettings) {
+        console.log('[Detail] Остаток детализации не найден — рельеф без микро-детализации');
+        return;
+    }
+    const img = new Image();
+    img.onload = () => {
+        const w = detailSettings.width || detailSettings.size || img.width;
+        const h = detailSettings.height || detailSettings.size || img.height;
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d', { willReadFrequently: true });
+        ctx.drawImage(img, 0, 0, w, h);
+        const data = ctx.getImageData(0, 0, w, h).data;
+
+        const tex = new THREE.DataTexture(
+            new Uint8Array(data), w, h, THREE.RGBAFormat, THREE.UnsignedByteType
+        );
+        tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
+        tex.magFilter = THREE.LinearFilter;
+        tex.minFilter = THREE.LinearMipmapLinearFilter;
+        tex.generateMipmaps = true;
+        tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
+        tex.needsUpdate = true;
+
+        detailUniforms.uDetailTex.value = tex;
+        detailUniforms.uDetailSize.value.set(w, h);
+        detailUniforms.uDetailEnabled.value = 1;
+        console.log(`[Detail] ${w}×${h}, ±${DETAIL_RANGE_M} м, RMS ${detailSettings.rmsM ?? '?'} м`);
+    };
+    img.onerror = () => console.warn('[Detail] heightmap_detail.js не загрузился');
+    img.src = window.HEIGHTMAP_DETAIL_SRC;
+}
+
+loadTerrainDetail();
 
 // ============================================================
 // 3. ТЕКСТУРЫ И МАТЕРИАЛЫ
