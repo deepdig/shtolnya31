@@ -26,7 +26,8 @@
         #canvas-wrapper { position: absolute; top: 0; left: 0; transform-origin: 0 0; will-change: transform; }
         canvas { display: block; position: absolute; top: 0; left: 0; box-shadow: 0 0 20px rgba(0,0,0,0.8); image-rendering: pixelated; }
         #baseCanvas { z-index: 1; }
-        #overlayCanvas { z-index: 2; cursor: crosshair; }
+        #refCanvas { z-index: 2; pointer-events: none; image-rendering: auto; }
+        #overlayCanvas { z-index: 3; cursor: crosshair; }
         #coords { position: absolute; bottom: 10px; right: 10px; background: rgba(0,0,0,0.7); padding: 5px 10px; border-radius: 4px; font-family: monospace; font-size: 12px; pointer-events: none; z-index: 10; }
         .legend { display: flex; align-items: center; gap: 8px; font-size: 12px; margin-bottom: 4px; }
         .color-box { width: 12px; height: 12px; border-radius: 2px; }
@@ -198,6 +199,22 @@
         </div>
 
         <div>
+            <h3>Подложка (образец)</h3>
+            <label class="load-label png" for="file-reference-png">🗺️ Загрузить карту-образец</label>
+            <input type="file" id="file-reference-png" accept="image/png,image/jpeg,image/webp">
+            <label style="flex-direction: row; align-items: center; gap: 6px; margin-bottom: 8px;">
+                <input type="checkbox" id="reference-visible" style="width:auto;" checked> Показывать подложку
+            </label>
+            <label>Прозрачность: <span id="val-reference-opacity">60</span>%
+                <input type="range" id="reference-opacity" min="0" max="100" value="60">
+            </label>
+            <button onclick="clearReference()" style="width:100%; margin-top:8px; font-size:12px;">✕ Убрать подложку</button>
+            <div style="font-size:11px; color:#777; margin-top:6px; line-height:1.4;">
+                Слой лежит под лесом, дорогой и объектами.<br>В экспорт карты не попадает.<br>Подгонка — как у карты высот.
+            </div>
+        </div>
+
+        <div>
             <h3>Загрузить (для правки)</h3>
             <label class="load-label png" for="file-heightmap-png">🖼️ Загрузить heightmap.png</label>
             <input type="file" id="file-heightmap-png" accept="image/png,image/jpeg">
@@ -232,6 +249,7 @@
     <div id="canvas-container">
         <div id="canvas-wrapper">
             <canvas id="baseCanvas" width="512" height="512"></canvas>
+            <canvas id="refCanvas" width="512" height="512"></canvas>
             <canvas id="overlayCanvas" width="512" height="512"></canvas>
         </div>
     </div>
@@ -1341,6 +1359,72 @@
                 }
             }
         }
+
+        // === ПОДЛОЖКА (ОБРАЗЕЦ) ===
+        // Вспомогательный слой между рельефом и объектами: по карте-образцу
+        // удобнее ставить лес, дорогу и штольни. В экспорт карты не попадает.
+        const refCanvas = document.getElementById('refCanvas');
+        const ctxRef = refCanvas.getContext('2d');
+        const refOpacityEl = document.getElementById('reference-opacity');
+        const refVisibleEl = document.getElementById('reference-visible');
+        let refImage = null;
+
+        function updateReferenceOpacity() {
+            refCanvas.style.opacity = (parseInt(refOpacityEl.value, 10) / 100).toString();
+            document.getElementById('val-reference-opacity').innerText = refOpacityEl.value;
+        }
+
+        function updateReferenceVisibility() {
+            refCanvas.style.display = refVisibleEl.checked ? 'block' : 'none';
+        }
+
+        // Подгонка та же, что у карты высот: растянуть в квадрат или обрезать.
+        function drawReference() {
+            ctxRef.clearRect(0, 0, SIZE, SIZE);
+            if (!refImage) return;
+            const w = refImage.naturalWidth, h = refImage.naturalHeight;
+            if (!w || !h) return;
+            ctxRef.imageSmoothingEnabled = true;
+            ctxRef.imageSmoothingQuality = 'high';
+            if (document.getElementById('fit-mode').value === 'crop') {
+                const side = Math.min(w, h);
+                ctxRef.drawImage(refImage, (w - side) / 2, (h - side) / 2, side, side, 0, 0, SIZE, SIZE);
+            } else {
+                ctxRef.drawImage(refImage, 0, 0, w, h, 0, 0, SIZE, SIZE);
+            }
+        }
+
+        function clearReference() {
+            refImage = null;
+            ctxRef.clearRect(0, 0, SIZE, SIZE);
+            setStatus('Подложка убрана');
+        }
+
+        document.getElementById('file-reference-png').addEventListener('change', (e) => {
+            const file = e.target.files[0];
+            if (!file) return;
+            const reader = new FileReader();
+            reader.onload = (evt) => {
+                const img = new Image();
+                img.onload = () => {
+                    refImage = img;
+                    drawReference();
+                    updateReferenceVisibility();
+                    setStatus(`✅ Подложка ${img.naturalWidth}×${img.naturalHeight}`);
+                };
+                img.onerror = () => setStatus("❌ Не изображение", true);
+                img.src = evt.target.result;
+            };
+            reader.readAsDataURL(file);
+            e.target.value = '';
+        });
+
+        refOpacityEl.addEventListener('input', updateReferenceOpacity);
+        refVisibleEl.addEventListener('change', updateReferenceVisibility);
+        document.getElementById('fit-mode').addEventListener('change', drawReference);
+
+        updateReferenceOpacity();
+        updateReferenceVisibility();
 
         // === ЗАГРУЗКА КАРТЫ ВЫСОТ ===
         // Источник бывает любого размера (512, 2048, 8192, 16384) и не всегда квадратный.
