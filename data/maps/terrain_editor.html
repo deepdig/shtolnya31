@@ -141,9 +141,17 @@
                 <button id="tool-ruin" onclick="setTool('ruin')">Руины</button>
                 <button id="tool-road" onclick="setTool('road')">Дорога</button>
             </div>
+            <button id="tool-move" onclick="setTool('move')" style="width:100%; margin-top:8px; background:#3a2f52; border-color:#6a4fa0;">✏️ Правка / перенос</button>
 
             <div style="font-size:11px; color:#888; margin-top:6px; text-align:center; line-height:1.4;">
-                Одиночные объекты:<br>ЛКМ — поставить, ПКМ — удалить
+                Одиночные объекты:<br>ЛКМ — поставить, ПКМ — удалить<br>
+                Конец новой дороги липнет к концу существующей
+            </div>
+
+            <button onclick="mergeRoadsAll()" style="width:100%; margin-top:8px; font-size:12px; background:#22333f; border-color:#3f6a80;">🔗 Слить близкие дороги</button>
+            <div style="font-size:11px; color:#8f86c9; margin-top:6px; text-align:center; line-height:1.4;">
+                Правка: ЛКМ по объекту — перенос<br>
+                вершина дороги — изгиб, кружок середины — новая точка
             </div>
 
             <div id="adit-panel">
@@ -195,7 +203,7 @@
             </label>
             <button onclick="centerView()" style="width:100%;">🔍 Сбросить вид (Центр)</button>
             <div id="zoom-info" style="margin-top:8px;">Масштаб: 100%</div>
-            <div style="font-size:11px; color:#777; margin-top:4px; text-align:center;">Колесо — зум<br>Средняя / Пробел+ЛКМ — панорама</div>
+            <div style="font-size:11px; color:#777; margin-top:4px; text-align:center;">Колесо — зум<br>Средняя / Пробел+ЛКМ — панорама<br>Ctrl+Z / Ctrl+Y — откат и возврат</div>
         </div>
 
         <div>
@@ -281,6 +289,115 @@
         let panStartX, panStartY, panStartPanX, panStartPanY;
         let isSpacePressed = false;
 
+        let roadsVersion = 0;      // растёт при любой правке дорог (для кэша предпросмотра)
+        let roadExtend = null;     // {road, atStart} — дорисовка существующей дороги
+        let drag = null;           // активное перетаскивание в инструменте «Правка»
+        let hoverTarget = null;    // что под курсором в инструменте «Правка»
+
+        // === ИСТОРИЯ ДЕЙСТВИЙ (Ctrl+Z / Ctrl+Y) ===
+        // Снимок состояния берётся перед «жестом»: штрихом кисти, вставкой объекта,
+        // перетаскиванием, слиянием дорог. Рельеф хранится ссылкой и копируется
+        // только перед первой его правкой (copy-on-write): иначе каждый сдвиг
+        // дороги тянул бы за собой копию карты высот на 1 МБ.
+        const HISTORY_LIMIT = 50;
+        let undoStack = [];
+        let redoStack = [];
+        let pendingHistory = null;
+        let gestureChanged = false;
+
+        function cloneMapObjects(list) {
+            return list.map(obj => obj.type === 'road'
+                ? { ...obj, points: obj.points.map(p => ({ x: p.x, y: p.y })) }
+                : { ...obj });
+        }
+
+        function captureState() {
+            return {
+                objects: cloneMapObjects(mapObjects),
+                playerStart: playerStart
+                    ? { x: playerStart.x, y: playerStart.y, angle: playerStart.angle }
+                    : null,
+                forest: forestMask.slice(),
+                height: heightF32
+            };
+        }
+
+        function historyHoldsHeight(arr) {
+            if (pendingHistory && pendingHistory.height === arr) return true;
+            for (const s of undoStack) if (s.height === arr) return true;
+            for (const s of redoStack) if (s.height === arr) return true;
+            return false;
+        }
+
+        // Перед правкой рельефа на месте отвязываем массив от истории
+        function ensureHeightOwned() {
+            if (historyHoldsHeight(heightF32)) heightF32 = heightF32.slice();
+        }
+
+        function pushHistorySnapshot(snapshot) {
+            undoStack.push(snapshot);
+            if (undoStack.length > HISTORY_LIMIT) undoStack.shift();
+            redoStack.length = 0;
+        }
+
+        function beginGesture() {
+            if (!pendingHistory) {
+                pendingHistory = captureState();
+                gestureChanged = false;
+            }
+        }
+
+        function endGesture(changed) {
+            const snapshot = pendingHistory;
+            const dirty = changed === undefined ? gestureChanged : (changed || gestureChanged);
+            pendingHistory = null;
+            gestureChanged = false;
+            if (snapshot && dirty) pushHistorySnapshot(snapshot);
+        }
+
+        // Мгновенное действие: снимок «до» правки
+        function pushHistory() {
+            pushHistorySnapshot(captureState());
+        }
+
+        function restoreState(s) {
+            mapObjects = cloneMapObjects(s.objects);
+            playerStart = s.playerStart
+                ? { x: s.playerStart.x, y: s.playerStart.y, angle: s.playerStart.angle }
+                : null;
+            forestMask = s.forest.slice();
+            heightF32 = s.height.slice();
+            currentRoadPoints = [];
+            roadExtend = null;
+            drag = null;
+            hoverTarget = null;
+            pendingHistory = null;
+            gestureChanged = false;
+            rebuildForestLayer();
+            redrawBase();
+            roadsVersion++;
+            roadPreviewSig = '';
+            updateStartUI();
+            updateAditUI();
+            drawOverlay();
+        }
+
+        function undoAction() {
+            if (!undoStack.length) { setStatus('Откатывать нечего'); return; }
+            const snapshot = undoStack.pop();
+            redoStack.push(captureState());
+            restoreState(snapshot);
+            setStatus(`↩ Откат (в стеке ещё ${undoStack.length})`);
+        }
+
+        function redoAction() {
+            if (!redoStack.length) { setStatus('Возвращать нечего'); return; }
+            const snapshot = redoStack.pop();
+            undoStack.push(captureState());
+            restoreState(snapshot);
+            setStatus(`↪ Возврат (можно повторить ${redoStack.length})`);
+        }
+
         // === ЛЕС: маска занятости с шагом 2.5 px ===
         // В map_objects.js деревья больше не пишутся: хранится только маска,
         // сами деревья генерируются в index.html по этой маске.
@@ -347,6 +464,7 @@
             forestMask[idx] = 1;
             ctxForest.fillStyle = '#2E4A21';
             drawForestCell(Math.floor(x / FOREST_CELL), Math.floor(y / FOREST_CELL));
+            gestureChanged = true;
         }
 
         function clearForestCircle(cx, cy, r) {
@@ -354,15 +472,20 @@
             const gx1 = Math.floor((cx + r) / FOREST_CELL);
             const gy0 = Math.floor((cy - r) / FOREST_CELL);
             const gy1 = Math.floor((cy + r) / FOREST_CELL);
+            let cleared = 0;
             for (let gy = gy0; gy <= gy1; gy++) {
                 for (let gx = gx0; gx <= gx1; gx++) {
                     if (gx < 0 || gy < 0 || gx >= FOREST_COLS || gy >= FOREST_ROWS) continue;
                     const px = (gx + 0.5) * FOREST_CELL;
                     const py = (gy + 0.5) * FOREST_CELL;
-                    if (Math.hypot(px - cx, py - cy) <= r) forestMask[forestCellIndex(gx, gy)] = 0;
+                    if (Math.hypot(px - cx, py - cy) <= r) {
+                        const idx = forestCellIndex(gx, gy);
+                        if (forestMask[idx]) { forestMask[idx] = 0; cleared++; }
+                    }
                 }
             }
             redrawForestRegion(gx0, gy0, gx1, gy1);
+            if (cleared) gestureChanged = true;
         }
 
         function clearNearestForestCell(x, y, radius) {
@@ -383,6 +506,7 @@
             if (best >= 0) {
                 forestMask[best] = 0;
                 redrawForestRegion(bx, by, bx, by);
+                gestureChanged = true;
             }
         }
 
@@ -766,6 +890,7 @@
                     if (!isFinite(lat) || !isFinite(lng)) return;
                     const px = latLngToPx(lat, lng);
                     if (!px) return;
+                    pushHistory();
                     adit.x = Math.max(0, Math.min(SIZE, px.x));
                     adit.y = Math.max(0, Math.min(SIZE, px.y));
                     updateAditUI();
@@ -809,7 +934,10 @@
         }
 
         ['start-x', 'start-y', 'start-angle'].forEach(id => {
-            document.getElementById(id).addEventListener('input', () => {
+            const el = document.getElementById(id);
+            el.addEventListener('focus', beginGesture);
+            el.addEventListener('change', () => endGesture());
+            el.addEventListener('input', () => {
                 if (!playerStart) playerStart = { x: 0, y: 0, angle: 0 };
                 const x = parseFloat(document.getElementById('start-x').value);
                 const y = parseFloat(document.getElementById('start-y').value);
@@ -817,6 +945,7 @@
                 if (isFinite(x)) playerStart.x = Math.max(0, Math.min(SIZE, x));
                 if (isFinite(y)) playerStart.y = Math.max(0, Math.min(SIZE, y));
                 if (isFinite(a)) playerStart.angle = a * Math.PI / 180;
+                gestureChanged = true;
                 drawOverlay();
             });
         });
@@ -825,8 +954,14 @@
         function setTool(tool) {
             currentTool = tool;
             currentRoadPoints = [];
+            roadExtend = null;
+            drag = null;
+            hoverTarget = null;
+            pendingHistory = null;
+            gestureChanged = false;
             isRightDrag = false;
             isMouseDown = false;
+            overlayCanvas.style.cursor = 'crosshair';
             document.querySelectorAll('#toolbar button').forEach(btn => btn.classList.remove('active'));
             const btn = document.getElementById(`tool-${tool}`);
             if (btn) btn.classList.add('active');
@@ -850,8 +985,12 @@
         document.getElementById('ridge-boost').addEventListener('input', (e) => {
             ridgeBoost = Math.min(0.4, (parseFloat(e.target.value) || 0) / 100);
             document.getElementById('val-ridge').innerText = e.target.value;
-            if (heightSource) applyRidgeBoost();
+            if (heightSource) { gestureChanged = true; applyRidgeBoost(); }
         });
+        // Один шаг истории на перетаскивание ползунка, а не на каждый пиксель
+        const ridgeEl = document.getElementById('ridge-boost');
+        ridgeEl.addEventListener('pointerdown', beginGesture);
+        ridgeEl.addEventListener('change', () => endGesture());
         document.getElementById('forest-density').addEventListener('input', (e) => {
             forestDensity = parseFloat(e.target.value);
             document.getElementById('val-forest-density').innerText = forestDensity.toFixed(2);
@@ -893,10 +1032,17 @@
                 panY = panStartPanY + (e.clientY - panStartY);
                 applyTransform();
             }
+            // Перетаскивание не обрывается, когда курсор уходит с холста
+            if (drag) {
+                const pos = getMousePos(e);
+                mouseX = pos.x; mouseY = pos.y;
+                if (updateMoveDrag(pos)) drawOverlay();
+            }
         });
 
         window.addEventListener('mouseup', (e) => {
             if (e.button === 2) {
+                if (isRightDrag) { endGesture(); drawOverlay(); }
                 isRightDrag = false;
                 return;
             }
@@ -905,16 +1051,30 @@
                 container.classList.remove('panning');
                 overlayCanvas.style.cursor = isSpacePressed ? 'grab' : 'crosshair';
             }
-            if (isMouseDown && currentTool === 'road' && currentRoadPoints.length > 0) {
-                mapObjects.push({ type: 'road', points: [...currentRoadPoints] });
-                currentRoadPoints = [];
+            if (drag) endMoveDrag();
+            if (isMouseDown && currentTool === 'road') {
+                if (currentRoadPoints.length > 1) {
+                    commitRoadStroke();
+                    gestureChanged = true;
+                } else {
+                    currentRoadPoints = [];
+                    roadExtend = null;
+                }
                 drawOverlay();
             }
             isMouseDown = false;
             isRotatingStart = false;
+            endGesture();
         });
 
         window.addEventListener('keydown', (e) => {
+            const tag = (e.target && e.target.tagName) || '';
+            const inField = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+            // e.code, а не e.key: на русской раскладке Ctrl+Z даёт key === 'я'
+            if ((e.ctrlKey || e.metaKey) && !e.altKey && !inField) {
+                if (e.code === 'KeyZ' && !e.shiftKey) { e.preventDefault(); undoAction(); return; }
+                if (e.code === 'KeyY' || (e.code === 'KeyZ' && e.shiftKey)) { e.preventDefault(); redoAction(); return; }
+            }
             if (e.code === 'Space') {
                 isSpacePressed = true;
                 if (!isPanning) overlayCanvas.style.cursor = 'grab';
@@ -938,6 +1098,7 @@
 
             // ── ПКМ ──
             if (e.button === 2) {
+                beginGesture();
                 if (currentTool === 'forest') {
                     // Ластик леса: удаляет ТОЛЬКО деревья в радиусе кисти
                     eraseForestAt(pos.x, pos.y);
@@ -956,7 +1117,15 @@
             }
 
             if (e.button !== 0) return;
+
+            // ── ЛКМ: правка и перетаскивание ──
+            if (currentTool === 'move') {
+                if (beginMoveDrag(pos)) drawOverlay();
+                return;
+            }
+
             isMouseDown = true;
+            beginGesture();
 
             // ── ЛКМ ──
             if (currentTool === 'start') {
@@ -969,6 +1138,7 @@
                     angle: Math.atan2(pos.y - SIZE / 2, pos.x - SIZE / 2)
                 };
                 isRotatingStart = true;
+                gestureChanged = true;
                 updateStartUI();
                 drawOverlay();
                 return;
@@ -981,6 +1151,18 @@
                 placeObject(currentTool, pos.x, pos.y);
             } else if (currentTool === 'forest') {
                 paintForest(pos.x, pos.y);
+                drawOverlay();
+            } else if (currentTool === 'road') {
+                // Дорисовка от конца существующей дороги: первая точка сразу
+                // ложится на её конец, чтобы стык был без зазора.
+                const hit = findRoadEndAt(pos.x, pos.y, roadJoinRadius());
+                if (hit) {
+                    roadExtend = { road: hit.road, atStart: hit.atStart };
+                    currentRoadPoints = [{ x: hit.point.x, y: hit.point.y }];
+                } else {
+                    roadExtend = null;
+                    currentRoadPoints = [];
+                }
                 drawOverlay();
             }
         });
@@ -997,6 +1179,14 @@
                 `X: ${mouseX}, Y: ${mouseY} | Высота: ${getPixelHeight(mouseX, mouseY)}` +
                 (geoPos ? ` | ${geoPos.lat.toFixed(6)}, ${geoPos.lng.toFixed(6)}` : '');
 
+            if (currentTool === 'move') {
+                if (drag) updateMoveDrag(pos);
+                else hoverTarget = hitPartAt(pos.x, pos.y);
+                overlayCanvas.style.cursor = (drag || hoverTarget) ? 'move' : 'crosshair';
+                drawOverlay();
+                return;
+            }
+
             if (isMouseDown) {
                 if (currentTool === 'raise' || currentTool === 'lower') paintTerrain(mouseX, mouseY);
                 else if (currentTool === 'forest') paintForest(mouseX, mouseY);
@@ -1009,6 +1199,7 @@
                     const dist = Math.hypot(mouseX - playerStart.x, mouseY - playerStart.y);
                     if (dist > 5) {
                         playerStart.angle = Math.atan2(mouseY - playerStart.y, mouseX - playerStart.x);
+                        gestureChanged = true;
                         updateStartUI();
                     }
                 }
@@ -1052,6 +1243,7 @@
         }
 
         function paintTerrain(cx, cy) {
+            ensureHeightOwned();
             const startX = Math.max(0, cx - brushSize);
             const endX = Math.min(SIZE, cx + brushSize);
             const startY = Math.max(0, cy - brushSize);
@@ -1082,6 +1274,7 @@
                 }
             }
             ctxBase.putImageData(imgData, startX, startY);
+            gestureChanged = true;
         }
 
         // === ЛЕС (кисть) ===
@@ -1120,6 +1313,7 @@
                 obj.url = getNewAditUrl();
             }
             mapObjects.push(obj);
+            gestureChanged = true;
             if (type === 'adit') updateAditUI();
             drawOverlay();
         }
@@ -1137,6 +1331,7 @@
                 return keep;
             });
             clearForestCircle(cx, cy, brushSize);
+            if (mapObjects.length !== before) gestureChanged = true;
             if (mapObjects.length !== before && aditRemoved) updateAditUI();
         }
 
@@ -1161,11 +1356,342 @@
             }
             if (closestIdx >= 0) {
                 const removed = mapObjects.splice(closestIdx, 1)[0];
+                gestureChanged = true;
                 if (removed.type === 'adit') updateAditUI();
             } else {
                 // ближайшая занятая ячейка леса
                 clearNearestForestCell(x, y, RADIUS);
             }
+        }
+
+        // === ДОРОГИ: СЛИЯНИЕ И ДОРИСОВКА ===
+        // В игре каждая дорога — отдельная кривая Catmull-Rom. Если две дороги
+        // упираются друг в друга концами, на карте остаётся шов и излом,
+        // поэтому близкие концы склеиваются в один массив точек.
+        // Допуск задан в экранных пикселях и переводится в пиксели холста: автор
+        // видит зазор одного-двух пикселей именно на экране, при любом масштабе.
+        const ROAD_JOIN_SCREEN_PX = 10;
+        const ROAD_JOIN_MIN_PX = 2;
+        const ROAD_JOIN_MAX_PX = 18;
+
+        function roadJoinRadius() {
+            return Math.max(ROAD_JOIN_MIN_PX, Math.min(ROAD_JOIN_MAX_PX, ROAD_JOIN_SCREEN_PX / Math.max(0.3, zoom)));
+        }
+
+        function pointDist(a, b) {
+            return Math.hypot(a.x - b.x, a.y - b.y);
+        }
+
+        // Убирает точки, слипшиеся ближе eps: нулевой отрезок ломает
+        // centripetal-параметризацию Catmull-Rom в игре.
+        function dedupePoints(points, eps = 0.75) {
+            const out = [];
+            for (const p of points) {
+                const last = out[out.length - 1];
+                if (!last || pointDist(p, last) > eps) out.push(p);
+            }
+            return out;
+        }
+
+        function clampToMap(p) {
+            return {
+                x: Math.max(0, Math.min(SIZE, p.x)),
+                y: Math.max(0, Math.min(SIZE, p.y))
+            };
+        }
+
+        // Ближайший конец существующей дороги
+        function findRoadEndAt(x, y, radius) {
+            let best = null;
+            for (const road of mapObjects) {
+                if (road.type !== 'road' || road.points.length < 2) continue;
+                const first = road.points[0];
+                const last = road.points[road.points.length - 1];
+                const dFirst = Math.hypot(first.x - x, first.y - y);
+                const dLast = Math.hypot(last.x - x, last.y - y);
+                if (dFirst <= radius && (!best || dFirst < best.dist))
+                    best = { road, atStart: true, point: first, dist: dFirst };
+                if (dLast <= radius && (!best || dLast < best.dist))
+                    best = { road, atStart: false, point: last, dist: dLast };
+            }
+            return best;
+        }
+
+        // Склеивает две дороги, если какие-то их концы ближе radius.
+        // Возвращает новый массив точек или null.
+        function mergeTwoRoads(a, b, radius) {
+            const ap = a.points, bp = b.points;
+            if (ap.length < 2 || bp.length < 2) return null;
+            const af = ap[0], al = ap[ap.length - 1];
+            const bf = bp[0], bl = bp[bp.length - 1];
+            const options = [
+                { d: pointDist(al, bf), reverseA: false, reverseB: false },
+                { d: pointDist(al, bl), reverseA: false, reverseB: true },
+                { d: pointDist(af, bf), reverseA: true,  reverseB: false },
+                { d: pointDist(af, bl), reverseA: true,  reverseB: true }
+            ];
+            let best = null;
+            for (const o of options) if (o.d <= radius && (!best || o.d < best.d)) best = o;
+            if (!best) return null;
+
+            const A = best.reverseA ? ap.slice().reverse() : ap.slice();
+            const B = best.reverseB ? bp.slice().reverse() : bp.slice();
+            // Стык — одна точка посередине между двумя почти совпавшими концами
+            const junction = {
+                x: (A[A.length - 1].x + B[0].x) / 2,
+                y: (A[A.length - 1].y + B[0].y) / 2
+            };
+            const merged = [...A.slice(0, -1), junction, ...B.slice(1)];
+            return dedupePoints(merged.map(clampToMap));
+        }
+
+        // Сливает все подходящие дороги карты. Возвращает число слияний.
+        function mergeRoads() {
+            const radius = roadJoinRadius();
+            let merged = 0;
+            let changed = true;
+            while (changed) {
+                changed = false;
+                const roads = mapObjects.filter(o => o.type === 'road' && o.points.length >= 2);
+                for (let i = 0; i < roads.length && !changed; i++) {
+                    for (let j = i + 1; j < roads.length; j++) {
+                        const mergedPoints = mergeTwoRoads(roads[i], roads[j], radius);
+                        if (!mergedPoints) continue;
+                        roads[i].points = mergedPoints;
+                        const idx = mapObjects.indexOf(roads[j]);
+                        if (idx >= 0) mapObjects.splice(idx, 1);
+                        merged++;
+                        changed = true;
+                        break;
+                    }
+                }
+            }
+            return merged;
+        }
+
+        // Переводит текущий штрих кисти в объект карты: продолжает существующую
+        // дорогу или создаёт новую, затем сливает близкие концы.
+        function commitRoadStroke() {
+            const pts = dedupePoints(currentRoadPoints.map(clampToMap));
+            const extend = roadExtend;
+            currentRoadPoints = [];
+            roadExtend = null;
+            if (pts.length < 2) return false;
+
+            if (extend && mapObjects.includes(extend.road)) {
+                const road = extend.road;
+                if (extend.atStart) {
+                    // Точка 0 штриха уже лежит на начале дороги
+                    road.points = dedupePoints([
+                        ...pts.slice().reverse().slice(0, -1),
+                        ...road.points
+                    ].map(clampToMap));
+                } else {
+                    // Точка 0 штриха уже лежит на конце дороги
+                    road.points = dedupePoints([
+                        ...road.points.slice(0, -1),
+                        ...pts
+                    ].map(clampToMap));
+                }
+            } else {
+                mapObjects.push({ type: 'road', points: pts });
+            }
+
+            mergeRoads();
+            roadsVersion++;
+            roadPreviewSig = '';
+            return true;
+        }
+
+        // Кнопка «Слить близкие дороги»: разовый проход по всей карте
+        function mergeRoadsAll() {
+            const before = mapObjects.filter(o => o.type === 'road').length;
+            const snapshot = captureState();
+            const merged = mergeRoads();
+            const after = mapObjects.filter(o => o.type === 'road').length;
+            if (!merged && after === before) {
+                setStatus('🔗 Близких концов дорог не найдено');
+                return;
+            }
+            pushHistorySnapshot(snapshot);
+            roadsVersion++;
+            roadPreviewSig = '';
+            drawOverlay();
+            setStatus(`🔗 Дорог: ${before} → ${after}`);
+        }
+
+        // === ПРАВКА: ПЕРЕТАСКИВАНИЕ ОБЪЕКТОВ И ДОРОГ ===
+        const MOVE_HIT_START = 12;
+        const MOVE_HIT_OBJECT = 12;
+        const MOVE_HIT_VERTEX = 9;
+        const MOVE_HIT_SEGMENT = 7;
+        const MOVE_HIT_MID = 11;
+
+        function distToSegment(px, py, x1, y1, x2, y2) {
+            const dx = x2 - x1, dy = y2 - y1;
+            const len2 = dx * dx + dy * dy;
+            if (len2 === 0) return Math.hypot(px - x1, py - y1);
+            let t = ((px - x1) * dx + (py - y1) * dy) / len2;
+            t = Math.max(0, Math.min(1, t));
+            return Math.hypot(px - (x1 + dx * t), py - (y1 + dy * t));
+        }
+
+        function nearestObjectAt(x, y, radius) {
+            let best = null;
+            for (const obj of mapObjects) {
+                if (obj.type !== 'adit' && obj.type !== 'ruin') continue;
+                const d = Math.hypot(obj.x - x, obj.y - y);
+                if (d <= radius && (!best || d < best.dist)) best = { obj, dist: d };
+            }
+            return best;
+        }
+
+        // Что схватить под курсором: вершина дороги → маркер середины → сегмент
+        function hitRoadPart(x, y) {
+            let vertex = null, mid = null, segment = null;
+            for (const road of mapObjects) {
+                if (road.type !== 'road' || !road.points.length) continue;
+                const pts = road.points;
+                for (let j = 0; j < pts.length; j++) {
+                    const d = Math.hypot(pts[j].x - x, pts[j].y - y);
+                    if (d <= MOVE_HIT_VERTEX && (!vertex || d < vertex.dist))
+                        vertex = { obj: road, pointIndex: j, dist: d };
+                }
+                for (let j = 0; j < pts.length - 1; j++) {
+                    const a = pts[j], b = pts[j + 1];
+                    const ds = distToSegment(x, y, a.x, a.y, b.x, b.y);
+                    if (ds > MOVE_HIT_SEGMENT) continue;
+                    if (!segment || ds < segment.dist)
+                        segment = { obj: road, segIndex: j, dist: ds };
+                    if (Math.hypot(b.x - a.x, b.y - a.y) < 14) continue;
+                    const dm = Math.hypot((a.x + b.x) / 2 - x, (a.y + b.y) / 2 - y);
+                    // У вершин приоритет, но отступ до них надо мерить именно до концов:
+                    // расстояние до отрезка равно нулю на всей его длине
+                    const dv = Math.min(Math.hypot(a.x - x, a.y - y), Math.hypot(b.x - x, b.y - y));
+                    if (dm <= MOVE_HIT_MID && dv > MOVE_HIT_VERTEX && (!mid || dm < mid.dist))
+                        mid = { obj: road, segIndex: j, dist: dm };
+                }
+            }
+            if (vertex) return { kind: 'roadVertex', ...vertex };
+            if (segment && mid) return { kind: 'roadMid', ...mid };
+            if (segment) return { kind: 'road', ...segment };
+            return null;
+        }
+
+        function hitPartAt(x, y) {
+            if (playerStart && Math.hypot(x - playerStart.x, y - playerStart.y) <= MOVE_HIT_START)
+                return { kind: 'start', obj: playerStart };
+            const objHit = nearestObjectAt(x, y, MOVE_HIT_OBJECT);
+            if (objHit) return { kind: 'object', obj: objHit.obj };
+            return hitRoadPart(x, y);
+        }
+
+        function beginMoveDrag(pos) {
+            const hit = hitPartAt(pos.x, pos.y);
+            if (!hit) return false;
+            beginGesture();
+
+            if (hit.kind === 'start') {
+                drag = { kind: 'start', dx: playerStart.x - pos.x, dy: playerStart.y - pos.y };
+                return true;
+            }
+            if (hit.kind === 'object') {
+                drag = { kind: 'object', obj: hit.obj, dx: hit.obj.x - pos.x, dy: hit.obj.y - pos.y };
+                return true;
+            }
+
+            const road = hit.obj;
+            if (hit.kind === 'roadMid') {
+                // Новая точка в середине сегмента и сразу тащим её — так задаётся кривизна
+                const a = road.points[hit.segIndex], b = road.points[hit.segIndex + 1];
+                road.points.splice(hit.segIndex + 1, 0, { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+                roadsVersion++;
+                drag = { kind: 'roadVertex', obj: road, pointIndex: hit.segIndex + 1, inserted: true, dx: 0, dy: 0 };
+                return true;
+            }
+            if (hit.kind === 'roadVertex') {
+                const p = road.points[hit.pointIndex];
+                drag = { kind: 'roadVertex', obj: road, pointIndex: hit.pointIndex, dx: p.x - pos.x, dy: p.y - pos.y };
+                return true;
+            }
+            drag = {
+                kind: 'road',
+                obj: road,
+                start: { x: pos.x, y: pos.y },
+                orig: road.points.map(p => ({ x: p.x, y: p.y }))
+            };
+            return true;
+        }
+
+        function updateMoveDrag(pos) {
+            if (!drag) return false;
+            const fixed = (v) => Math.max(0, Math.min(SIZE, v));
+
+            if (drag.kind === 'start') {
+                playerStart.x = fixed(pos.x + drag.dx);
+                playerStart.y = fixed(pos.y + drag.dy);
+                gestureChanged = true;
+                updateStartUI();
+                return true;
+            }
+            if (drag.kind === 'object') {
+                drag.obj.x = fixed(pos.x + drag.dx);
+                drag.obj.y = fixed(pos.y + drag.dy);
+                gestureChanged = true;
+                if (drag.obj.type === 'adit') updateAditUI();
+                return true;
+            }
+            if (drag.kind === 'roadVertex') {
+                const p = drag.obj.points[drag.pointIndex];
+                if (!p) return false;
+                p.x = fixed(pos.x + drag.dx);
+                p.y = fixed(pos.y + drag.dy);
+                drag.moved = true;
+                gestureChanged = true;
+                roadsVersion++;
+                return true;
+            }
+            if (drag.kind === 'road') {
+                let dx = pos.x - drag.start.x;
+                let dy = pos.y - drag.start.y;
+                let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+                for (const p of drag.orig) {
+                    if (p.x < minX) minX = p.x;
+                    if (p.x > maxX) maxX = p.x;
+                    if (p.y < minY) minY = p.y;
+                    if (p.y > maxY) maxY = p.y;
+                }
+                // Дорога целиком не выходит за границы карты
+                if (minX + dx < 0) dx = -minX;
+                if (maxX + dx > SIZE) dx = SIZE - maxX;
+                if (minY + dy < 0) dy = -minY;
+                if (maxY + dy > SIZE) dy = SIZE - maxY;
+                drag.obj.points = drag.orig.map(p => ({ x: p.x + dx, y: p.y + dy }));
+                drag.moved = true;
+                gestureChanged = true;
+                roadsVersion++;
+                return true;
+            }
+            return false;
+        }
+
+        function endMoveDrag() {
+            if (!drag) return;
+            const d = drag;
+            drag = null;
+
+            if (d.kind === 'roadVertex' && d.inserted && !d.moved) {
+                // Клик по маркеру без движения — точку не оставляем
+                if (d.obj.points[d.pointIndex]) d.obj.points.splice(d.pointIndex, 1);
+            } else if (d.kind === 'road' || d.kind === 'roadVertex') {
+                // Перетащенный конец дороги прилипает к соседнему концу
+                mergeRoads();
+                roadsVersion++;
+                roadPreviewSig = '';
+            }
+            if (d.kind === 'object' && d.obj.type === 'adit') updateAditUI();
+            endGesture();
+            drawOverlay();
         }
 
         // === ПРЕДПРОСМОТР ДОРОГИ ===
@@ -1193,7 +1719,9 @@
                 roads++;
                 points += obj.points.length;
             }
-            return `${worldSizeMeters()}|${currentTool}|${currentRoadPoints.length}|${roads}|${points}`;
+            // roadsVersion растёт при перетаскивании/слиянии: без него кэш
+            // не заметил бы, что точки сдвинулись.
+            return `${worldSizeMeters()}|${currentTool}|${currentRoadPoints.length}|${roads}|${points}|${roadsVersion}`;
         }
 
         function rebuildRoadPreview() {
@@ -1328,6 +1856,58 @@
                 ctxOverlay.font = 'bold 12px sans-serif';
                 ctxOverlay.textAlign = 'center';
                 ctxOverlay.fillText('СТАРТ', px, py - 15);
+            }
+
+            // 4b. Маркеры правки: вершины и середины сегментов дороги
+            if (currentTool === 'move') {
+                const hoverRoad = (drag && drag.obj && drag.obj.type === 'road')
+                    ? drag.obj
+                    : (hoverTarget && hoverTarget.obj && hoverTarget.obj.type === 'road' ? hoverTarget.obj : null);
+                if (hoverRoad && hoverRoad.points) {
+                    const pts = hoverRoad.points;
+                    ctxOverlay.strokeStyle = 'rgba(0, 190, 255, 0.85)';
+                    ctxOverlay.lineWidth = 1.5;
+                    ctxOverlay.beginPath();
+                    if (pts.length) {
+                        ctxOverlay.moveTo(pts[0].x, pts[0].y);
+                        for (let i = 1; i < pts.length; i++) ctxOverlay.lineTo(pts[i].x, pts[i].y);
+                    }
+                    ctxOverlay.stroke();
+
+                    // Кружки середин: потянуть за них — добавить точку (кривизна)
+                    ctxOverlay.fillStyle = 'rgba(0, 190, 255, 0.55)';
+                    for (let i = 0; i < pts.length - 1; i++) {
+                        const a = pts[i], b = pts[i + 1];
+                        if (Math.hypot(b.x - a.x, b.y - a.y) < 14) continue;
+                        ctxOverlay.beginPath();
+                        ctxOverlay.arc((a.x + b.x) / 2, (a.y + b.y) / 2, 3.5, 0, Math.PI * 2);
+                        ctxOverlay.fill();
+                    }
+
+                    // Квадраты вершин: перетаскивание гнёт дорогу
+                    for (let i = 0; i < pts.length; i++) {
+                        const p = pts[i];
+                        const active = drag && drag.kind === 'roadVertex' &&
+                            drag.obj === hoverRoad && drag.pointIndex === i;
+                        ctxOverlay.fillStyle = active ? '#ffd700' : '#00d0ff';
+                        ctxOverlay.fillRect(p.x - 3, p.y - 3, 6, 6);
+                        ctxOverlay.strokeStyle = 'rgba(0, 40, 60, 0.9)';
+                        ctxOverlay.lineWidth = 1;
+                        ctxOverlay.strokeRect(p.x - 3, p.y - 3, 6, 6);
+                    }
+                }
+
+                // Подсветка объекта (штольня / руины / старт) под курсором
+                const hoverObj = (drag && drag.obj && drag.obj.type !== 'road')
+                    ? drag.obj
+                    : (hoverTarget && hoverTarget.obj && hoverTarget.obj.type !== 'road' ? hoverTarget.obj : null);
+                if (hoverObj && isFinite(hoverObj.x)) {
+                    ctxOverlay.beginPath();
+                    ctxOverlay.arc(hoverObj.x, hoverObj.y, hoverObj.type === 'adit' ? 12 : 10, 0, Math.PI * 2);
+                    ctxOverlay.strokeStyle = 'rgba(0, 190, 255, 0.9)';
+                    ctxOverlay.lineWidth = 1.5;
+                    ctxOverlay.stroke();
+                }
             }
 
             // 5. Курсор-кисть
@@ -1519,6 +2099,7 @@
 
         function applyRidgeBoost() {
             if (!heightSource) return;
+            ensureHeightOwned();
             const avg = heightSource.avg;
             const peak = heightSource.peak;
             if (!peak || ridgeBoost <= 0) {
@@ -1675,6 +2256,7 @@
                 if (!sandbox.MAP_OBJECTS && !sandbox.FOREST_DATA) {
                     setStatus("❌ Нет MAP_OBJECTS / FOREST_DATA", true); return;
                 }
+                pushHistory();
 
                 const data = sandbox.MAP_OBJECTS;
                 if (data) {
@@ -1862,6 +2444,8 @@ window.HEIGHTMAP_DETAIL_SETTINGS = {
             const newMax = Math.round(pxToM(vmax));
             if (newMax - newMin < 10) { setStatus('❌ Слишком узкий диапазон для растяжки', true); return; }
 
+            pushHistory();
+            ensureHeightOwned();
             const k = 255 / (vmax - vmin);
             for (let i = 0; i < heightF32.length; i++) heightF32[i] = (heightF32[i] - vmin) * k;
             if (heightSource) {
@@ -1932,6 +2516,7 @@ window.FOREST_DATA = {
 
         function clearAll() {
             if (!confirm('Очистить карту и все объекты?')) return;
+            pushHistory();
             heightF32 = new Float32Array(SIZE * SIZE);
             heightSource = null;
             redrawBase();
