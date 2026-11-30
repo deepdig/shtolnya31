@@ -4,9 +4,9 @@ window.HEIGHTMAP_SRC = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAgAAAAIACA
 window.HEIGHTMAP_SETTINGS = {
     "worldSizeKm": 9,
     "minHeightM": 0,
-    "maxHeightM": 1400,
+    "maxHeightM": 2400,
     "fogMinM": 700,
-    "fogMaxM": 1500,
+    "fogMaxM": 2500,
     "fogDensity": 0.75,
     "geo": {
         "topLeft": [

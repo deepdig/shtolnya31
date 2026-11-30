@@ -107,7 +107,7 @@ scene.fog = new THREE.FogExp2(fogColor, FOG_EXP_DENSITY);
 
 // Низовой туман: экспоненциальная дымка — только ниже FOG_TOP_M,
 // к границе плавно сходит на нет, выше 700 м её нет вовсе.
-const FOG_TOP_M      = 1000; // м — потолок низового экспоненциального тумана
+const FOG_TOP_M      = 1500; // м — потолок низового экспоненциального тумана
 const FOG_TOP_FADE_M = 250; // м — плавное затухание перед границей (550…700 м)
 const FOG_TOP_FROM_GLSL = (FOG_TOP_M - FOG_TOP_FADE_M).toFixed(1);
 const FOG_TOP_TO_GLSL   = FOG_TOP_M.toFixed(1);

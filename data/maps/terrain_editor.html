@@ -27,7 +27,7 @@
         canvas { display: block; position: absolute; top: 0; left: 0; box-shadow: 0 0 20px rgba(0,0,0,0.8); image-rendering: pixelated; }
         #baseCanvas { z-index: 1; }
         #refCanvas { z-index: 2; pointer-events: none; image-rendering: auto; }
-        #overlayCanvas { z-index: 3; cursor: crosshair; }
+        #overlayCanvas { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 3; cursor: crosshair; image-rendering: auto; box-shadow: none; }
         #coords { position: absolute; bottom: 10px; right: 10px; background: rgba(0,0,0,0.7); padding: 5px 10px; border-radius: 4px; font-family: monospace; font-size: 12px; pointer-events: none; z-index: 10; }
         .legend { display: flex; align-items: center; gap: 8px; font-size: 12px; margin-bottom: 4px; }
         .color-box { width: 12px; height: 12px; border-radius: 2px; }
@@ -258,8 +258,9 @@
         <div id="canvas-wrapper">
             <canvas id="baseCanvas" width="512" height="512"></canvas>
             <canvas id="refCanvas" width="512" height="512"></canvas>
-            <canvas id="overlayCanvas" width="512" height="512"></canvas>
         </div>
+        <!-- Слой наложения живёт вне wrapper: он рисуется в экранных пикселях -->
+        <canvas id="overlayCanvas" width="512" height="512"></canvas>
     </div>
     
     <div id="coords">X: 0, Y: 0</div>
@@ -272,6 +273,28 @@
         const overlayCanvas = document.getElementById('overlayCanvas');
         const ctxBase = baseCanvas.getContext('2d', { willReadFrequently: true });
         const ctxOverlay = overlayCanvas.getContext('2d');
+
+        // === НАЛОЖЕНИЕ В ЭКРАННЫХ КООРДИНАТАХ ===
+        // Раньше overlay был 512×512 и масштабировался CSS-трансформом вместе
+        // с картой: при зуме 10× подписи и маркеры вырастали в 10 раз и мылились.
+        // Теперь буфер равен видимой области × devicePixelRatio, а мировые
+        // координаты переводятся вручную (pan/zoom).
+        let overlayDpr = 1;
+
+        function sizeOverlayCanvas() {
+            const dpr = window.devicePixelRatio || 1;
+            overlayDpr = dpr;
+            const w = Math.max(1, Math.round(container.clientWidth * dpr));
+            const h = Math.max(1, Math.round(container.clientHeight * dpr));
+            if (overlayCanvas.width !== w) overlayCanvas.width = w;
+            if (overlayCanvas.height !== h) overlayCanvas.height = h;
+        }
+
+        window.addEventListener('resize', () => {
+            sizeOverlayCanvas();
+            drawOverlay();
+        });
+
         const statusEl = document.getElementById('status');
         const zoomInfoEl = document.getElementById('zoom-info');
 
@@ -555,6 +578,8 @@
         function applyTransform() {
             wrapper.style.transform = `translate(${panX}px, ${panY}px) scale(${zoom})`;
             zoomInfoEl.innerText = `Масштаб: ${Math.round(zoom * 100)}%`;
+            // Overlay больше не едет вместе с CSS-трансформом — перерисовываем
+            drawOverlay();
         }
 
         function centerView() {
@@ -998,10 +1023,10 @@
 
         // === МЫШЬ ===
         function getMousePos(e) {
-            const rect = overlayCanvas.getBoundingClientRect();
+            const rect = container.getBoundingClientRect();
             return {
-                x: Math.floor((e.clientX - rect.left) * (SIZE / rect.width)),
-                y: Math.floor((e.clientY - rect.top) * (SIZE / rect.height))
+                x: Math.floor((e.clientX - rect.left - panX) / zoom),
+                y: Math.floor((e.clientY - rect.top - panY) / zoom)
             };
         }
 
@@ -1117,6 +1142,9 @@
             }
 
             if (e.button !== 0) return;
+            // Overlay теперь занимает весь контейнер, а не только карту:
+            // клик по пустому полю вокруг не должен ставить объекты.
+            if (pos.x < 0 || pos.y < 0 || pos.x > SIZE || pos.y > SIZE) return;
 
             // ── ЛКМ: правка и перетаскивание ──
             if (currentTool === 'move') {
@@ -1548,27 +1576,28 @@
 
         // Что схватить под курсором: вершина дороги → маркер середины → сегмент
         function hitRoadPart(x, y) {
+            const k = 1 / Math.max(0.3, zoom);  // допуски — в экранных px
             let vertex = null, mid = null, segment = null;
             for (const road of mapObjects) {
                 if (road.type !== 'road' || !road.points.length) continue;
                 const pts = road.points;
                 for (let j = 0; j < pts.length; j++) {
                     const d = Math.hypot(pts[j].x - x, pts[j].y - y);
-                    if (d <= MOVE_HIT_VERTEX && (!vertex || d < vertex.dist))
+                    if (d <= MOVE_HIT_VERTEX * k && (!vertex || d < vertex.dist))
                         vertex = { obj: road, pointIndex: j, dist: d };
                 }
                 for (let j = 0; j < pts.length - 1; j++) {
                     const a = pts[j], b = pts[j + 1];
                     const ds = distToSegment(x, y, a.x, a.y, b.x, b.y);
-                    if (ds > MOVE_HIT_SEGMENT) continue;
+                    if (ds > MOVE_HIT_SEGMENT * k) continue;
                     if (!segment || ds < segment.dist)
                         segment = { obj: road, segIndex: j, dist: ds };
-                    if (Math.hypot(b.x - a.x, b.y - a.y) < 14) continue;
+                    if (Math.hypot(b.x - a.x, b.y - a.y) * zoom < 14) continue;
                     const dm = Math.hypot((a.x + b.x) / 2 - x, (a.y + b.y) / 2 - y);
                     // У вершин приоритет, но отступ до них надо мерить именно до концов:
                     // расстояние до отрезка равно нулю на всей его длине
                     const dv = Math.min(Math.hypot(a.x - x, a.y - y), Math.hypot(b.x - x, b.y - y));
-                    if (dm <= MOVE_HIT_MID && dv > MOVE_HIT_VERTEX && (!mid || dm < mid.dist))
+                    if (dm <= MOVE_HIT_MID * k && dv > MOVE_HIT_VERTEX * k && (!mid || dm < mid.dist))
                         mid = { obj: road, segIndex: j, dist: dm };
                 }
             }
@@ -1579,9 +1608,10 @@
         }
 
         function hitPartAt(x, y) {
-            if (playerStart && Math.hypot(x - playerStart.x, y - playerStart.y) <= MOVE_HIT_START)
+            const k = 1 / Math.max(0.3, zoom);  // допуски — в экранных px
+            if (playerStart && Math.hypot(x - playerStart.x, y - playerStart.y) <= MOVE_HIT_START * k)
                 return { kind: 'start', obj: playerStart };
-            const objHit = nearestObjectAt(x, y, MOVE_HIT_OBJECT);
+            const objHit = nearestObjectAt(x, y, MOVE_HIT_OBJECT * k);
             if (objHit) return { kind: 'object', obj: objHit.obj };
             return hitRoadPart(x, y);
         }
@@ -1755,25 +1785,43 @@
         roadPreviewCheckbox.addEventListener('change', () => drawOverlay());
 
         // === ОТРИСОВКА ===
+        // Всё наложение рисуется в экранных координатах: при зуме 10× подписи,
+        // маркеры и линии дорог остаются того же размера в CSS-пикселях, а
+        // резкость ограничена devicePixelRatio, а не буфером 512 px.
         function drawOverlay() {
-            ctxOverlay.clearRect(0, 0, SIZE, SIZE);
+            sizeOverlayCanvas();
+            const dpr = overlayDpr;
+            const vw = overlayCanvas.width / dpr;
+            const vh = overlayCanvas.height / dpr;
+            const sx = (x) => panX + x * zoom;
+            const sy = (y) => panY + y * zoom;
+            const onScreen = (x, y, margin = 40) => {
+                const px = sx(x), py = sy(y);
+                return px > -margin && px < vw + margin && py > -margin && py < vh + margin;
+            };
+            const mapSide = SIZE * zoom;   // сторона карты на экране
 
-            // 1. Рисуемая дорога (preview)
+            ctxOverlay.setTransform(dpr, 0, 0, dpr, 0, 0);
+            ctxOverlay.clearRect(0, 0, vw, vh);
+
+            // 1. Лес — один блит из кэша, клетки держим резкими (без сглаживания)
+            ctxOverlay.imageSmoothingEnabled = false;
+            ctxOverlay.drawImage(forestCanvas, panX, panY, mapSide, mapSide);
+
+            // 1b. Рисуемая дорога (preview)
             if (currentTool === 'road' && currentRoadPoints.length > 0) {
                 ctxOverlay.beginPath();
-                ctxOverlay.moveTo(currentRoadPoints[0].x, currentRoadPoints[0].y);
+                ctxOverlay.moveTo(sx(currentRoadPoints[0].x), sy(currentRoadPoints[0].y));
                 for (let i = 1; i < currentRoadPoints.length; i++)
-                    ctxOverlay.lineTo(currentRoadPoints[i].x, currentRoadPoints[i].y);
-                ctxOverlay.lineTo(mouseX, mouseY);
+                    ctxOverlay.lineTo(sx(currentRoadPoints[i].x), sy(currentRoadPoints[i].y));
+                ctxOverlay.lineTo(sx(mouseX), sy(mouseY));
                 ctxOverlay.strokeStyle = 'rgba(255, 0, 0, 0.8)';
                 ctxOverlay.lineWidth = 2;
+                ctxOverlay.lineJoin = 'round';
                 ctxOverlay.stroke();
             }
 
-            // 2. Лес — один блит из кэша (не перерисовываем 29 тыс. точек на mousemove)
-            ctxOverlay.drawImage(forestCanvas, 0, 0);
-
-            // 2b. Дорога в реальную ширину — если включён предпросмотр
+            // 2. Дорога в реальную ширину — если включён предпросмотр
             const roadPreviewOn = roadPreviewCheckbox.checked ||
                 (currentTool === 'road' && currentRoadPoints.length > 0);
             if (roadPreviewOn) {
@@ -1782,51 +1830,68 @@
                     rebuildRoadPreview();
                     roadPreviewSig = sig;
                 }
-                ctxOverlay.drawImage(roadPreviewCanvas, 0, 0, SIZE, SIZE);
+                ctxOverlay.imageSmoothingEnabled = true;
+                ctxOverlay.drawImage(roadPreviewCanvas, panX, panY, mapSide, mapSide);
             }
+            ctxOverlay.imageSmoothingEnabled = true;
 
-            // 3. Прочие объекты
+            // 3. Дороги и объекты — размеры заданы в экранных пикселях
+            const strokeRoad = (pts, color, width) => {
+                if (!pts || pts.length === 0) return;
+                ctxOverlay.beginPath();
+                ctxOverlay.moveTo(sx(pts[0].x), sy(pts[0].y));
+                for (let i = 1; i < pts.length; i++)
+                    ctxOverlay.lineTo(sx(pts[i].x), sy(pts[i].y));
+                ctxOverlay.strokeStyle = color;
+                ctxOverlay.lineWidth = width;
+                ctxOverlay.lineJoin = 'round';
+                ctxOverlay.lineCap = 'round';
+                ctxOverlay.stroke();
+            };
+
             for (const obj of mapObjects) {
                 if (obj.type === 'road') {
-                    ctxOverlay.beginPath();
-                    if (obj.points.length > 0) {
-                        ctxOverlay.moveTo(obj.points[0].x, obj.points[0].y);
-                        for (let i = 1; i < obj.points.length; i++)
-                            ctxOverlay.lineTo(obj.points[i].x, obj.points[i].y);
-                    }
                     // При включённом предпросмотре — только тонкая осевая,
-                    // иначе маркер 6 px закрывает реальную ширину 9 м.
-                    ctxOverlay.strokeStyle = roadPreviewOn ? 'rgba(230, 230, 230, 0.55)' : '#888';
-                    ctxOverlay.lineWidth = roadPreviewOn ? 1 : 6;
-                    ctxOverlay.lineJoin = 'round';
-                    ctxOverlay.stroke();
+                    // иначе маркер закрывает реальную ширину 9 м.
+                    strokeRoad(obj.points,
+                        roadPreviewOn ? 'rgba(230, 230, 230, 0.55)' : '#888',
+                        roadPreviewOn ? 1 : 3);
                 } else if (obj.type === 'adit') {
+                    if (!onScreen(obj.x, obj.y, 150)) continue;
+                    const px = sx(obj.x), py = sy(obj.y);
                     ctxOverlay.beginPath();
-                    ctxOverlay.arc(obj.x, obj.y, 6, 0, Math.PI * 2);
+                    ctxOverlay.arc(px, py, 6, 0, Math.PI * 2);
                     ctxOverlay.fillStyle = '#ffd700';
                     ctxOverlay.fill();
                     ctxOverlay.beginPath();
-                    ctxOverlay.moveTo(obj.x, obj.y);
-                    ctxOverlay.lineTo(obj.x + Math.cos(obj.aditAngle) * 15, obj.y + Math.sin(obj.aditAngle) * 15);
+                    ctxOverlay.moveTo(px, py);
+                    ctxOverlay.lineTo(px + Math.cos(obj.aditAngle) * 15, py + Math.sin(obj.aditAngle) * 15);
                     ctxOverlay.strokeStyle = '#ffd700';
                     ctxOverlay.lineWidth = 2;
                     ctxOverlay.stroke();
 
-                    ctxOverlay.fillStyle = '#ffe680';
-                    ctxOverlay.font = 'bold 10px sans-serif';
+                    // Подпись фиксированного размера: тёмная обводка под светлым текстом
+                    const label = obj.label || DEFAULT_ADIT_LABEL;
+                    ctxOverlay.font = 'bold 11px sans-serif';
                     ctxOverlay.textAlign = 'center';
                     ctxOverlay.textBaseline = 'bottom';
-                    ctxOverlay.fillText(obj.label || DEFAULT_ADIT_LABEL, obj.x, obj.y - 9, 90);
+                    ctxOverlay.lineJoin = 'round';
+                    ctxOverlay.strokeStyle = 'rgba(20, 14, 0, 0.85)';
+                    ctxOverlay.lineWidth = 3;
+                    ctxOverlay.strokeText(label, px, py - 9);
+                    ctxOverlay.fillStyle = '#ffe680';
+                    ctxOverlay.fillText(label, px, py - 9);
                     ctxOverlay.textBaseline = 'alphabetic';
                 } else if (obj.type === 'ruin') {
+                    if (!onScreen(obj.x, obj.y)) continue;
                     ctxOverlay.fillStyle = '#aaaaaa';
-                    ctxOverlay.fillRect(obj.x - 4, obj.y - 4, 8, 8);
+                    ctxOverlay.fillRect(sx(obj.x) - 4, sy(obj.y) - 4, 8, 8);
                 }
             }
 
             // 4. Старт игрока
             if (playerStart) {
-                const px = playerStart.x, py = playerStart.y;
+                const px = sx(playerStart.x), py = sy(playerStart.y);
                 const ex = px + Math.cos(playerStart.angle) * 35;
                 const ey = py + Math.sin(playerStart.angle) * 35;
 
@@ -1852,9 +1917,13 @@
                 ctxOverlay.lineTo(ex - Math.cos(playerStart.angle - 0.5) * 10, ey - Math.sin(playerStart.angle - 0.5) * 10);
                 ctxOverlay.stroke();
 
-                ctxOverlay.fillStyle = '#00BFFF';
-                ctxOverlay.font = 'bold 12px sans-serif';
+                ctxOverlay.font = 'bold 11px sans-serif';
                 ctxOverlay.textAlign = 'center';
+                ctxOverlay.lineJoin = 'round';
+                ctxOverlay.strokeStyle = 'rgba(0, 30, 45, 0.85)';
+                ctxOverlay.lineWidth = 3;
+                ctxOverlay.strokeText('СТАРТ', px, py - 15);
+                ctxOverlay.fillStyle = '#00BFFF';
                 ctxOverlay.fillText('СТАРТ', px, py - 15);
             }
 
@@ -1869,8 +1938,8 @@
                     ctxOverlay.lineWidth = 1.5;
                     ctxOverlay.beginPath();
                     if (pts.length) {
-                        ctxOverlay.moveTo(pts[0].x, pts[0].y);
-                        for (let i = 1; i < pts.length; i++) ctxOverlay.lineTo(pts[i].x, pts[i].y);
+                        ctxOverlay.moveTo(sx(pts[0].x), sy(pts[0].y));
+                        for (let i = 1; i < pts.length; i++) ctxOverlay.lineTo(sx(pts[i].x), sy(pts[i].y));
                     }
                     ctxOverlay.stroke();
 
@@ -1878,22 +1947,26 @@
                     ctxOverlay.fillStyle = 'rgba(0, 190, 255, 0.55)';
                     for (let i = 0; i < pts.length - 1; i++) {
                         const a = pts[i], b = pts[i + 1];
-                        if (Math.hypot(b.x - a.x, b.y - a.y) < 14) continue;
+                        // Слишком короткий на экране сегмент не засоряем маркером
+                        if (Math.hypot(b.x - a.x, b.y - a.y) * zoom < 14) continue;
+                        if (!onScreen((a.x + b.x) / 2, (a.y + b.y) / 2)) continue;
                         ctxOverlay.beginPath();
-                        ctxOverlay.arc((a.x + b.x) / 2, (a.y + b.y) / 2, 3.5, 0, Math.PI * 2);
+                        ctxOverlay.arc(sx((a.x + b.x) / 2), sy((a.y + b.y) / 2), 3.5, 0, Math.PI * 2);
                         ctxOverlay.fill();
                     }
 
                     // Квадраты вершин: перетаскивание гнёт дорогу
                     for (let i = 0; i < pts.length; i++) {
                         const p = pts[i];
+                        if (!onScreen(p.x, p.y)) continue;
                         const active = drag && drag.kind === 'roadVertex' &&
                             drag.obj === hoverRoad && drag.pointIndex === i;
+                        const px = sx(p.x), py = sy(p.y);
                         ctxOverlay.fillStyle = active ? '#ffd700' : '#00d0ff';
-                        ctxOverlay.fillRect(p.x - 3, p.y - 3, 6, 6);
+                        ctxOverlay.fillRect(px - 3, py - 3, 6, 6);
                         ctxOverlay.strokeStyle = 'rgba(0, 40, 60, 0.9)';
                         ctxOverlay.lineWidth = 1;
-                        ctxOverlay.strokeRect(p.x - 3, p.y - 3, 6, 6);
+                        ctxOverlay.strokeRect(px - 3, py - 3, 6, 6);
                     }
                 }
 
@@ -1903,7 +1976,7 @@
                     : (hoverTarget && hoverTarget.obj && hoverTarget.obj.type !== 'road' ? hoverTarget.obj : null);
                 if (hoverObj && isFinite(hoverObj.x)) {
                     ctxOverlay.beginPath();
-                    ctxOverlay.arc(hoverObj.x, hoverObj.y, hoverObj.type === 'adit' ? 12 : 10, 0, Math.PI * 2);
+                    ctxOverlay.arc(sx(hoverObj.x), sy(hoverObj.y), hoverObj.type === 'adit' ? 12 : 10, 0, Math.PI * 2);
                     ctxOverlay.strokeStyle = 'rgba(0, 190, 255, 0.9)';
                     ctxOverlay.lineWidth = 1.5;
                     ctxOverlay.stroke();
@@ -1914,7 +1987,7 @@
             if (currentTool === 'raise' || currentTool === 'lower' ||
                 currentTool === 'forest' || currentTool === 'erase') {
                 ctxOverlay.beginPath();
-                ctxOverlay.arc(mouseX, mouseY, brushSize, 0, Math.PI * 2);
+                ctxOverlay.arc(sx(mouseX), sy(mouseY), brushSize * zoom, 0, Math.PI * 2);
 
                 if (currentTool === 'raise') {
                     ctxOverlay.strokeStyle = 'rgba(0,255,0,0.5)';
