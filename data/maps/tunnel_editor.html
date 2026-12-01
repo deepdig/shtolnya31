@@ -33,6 +33,22 @@
   .toolBtn:hover { background: #3a453a; }
   .toolBtn.active { background: #4a7a4a; color: #e8ffe8; border-color: #6aa06a; }
 
+  .toolOptions {
+    margin: 2px 0 6px; padding: 6px; background: #1c1f1c; border: 1px solid #3a453a;
+    border-radius: 4px; display: flex; flex-direction: column; gap: 2px;
+  }
+  .toolOptions .section { padding: 0 0 2px; }
+  .toolOptions label.typeOpt {
+    display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px;
+    font-size: 11px; color: #b0bdb0; cursor: pointer; padding: 2px 3px; border-radius: 3px;
+  }
+  .toolOptions label.typeOpt:hover { background: #2a302a; }
+  .toolOptions label.typeOpt input { margin: 0; }
+  .toolOptions label.typeOpt .num {
+    display: inline-block; min-width: 13px; text-align: center; font-weight: bold; color: #8fc78f;
+  }
+  .toolOptions .typeHint { display: block; width: 100%; padding-left: 19px; font-size: 10px; color: #6a756a; }
+
   #canvasWrap { flex: 1; position: relative; overflow: hidden; background: #0a0c0a; min-width: 0; }
   #editor { display: block; cursor: crosshair; }
 
@@ -93,6 +109,7 @@
     <div class="section">Инструменты</div>
     <button class="toolBtn active" data-tool="select">↖ Выбор</button>
     <button class="toolBtn" data-tool="tunnel">═ Туннель</button>
+    <div id="tunnelOptions" class="toolOptions" style="display:none;"></div>
     <button class="toolBtn" data-tool="junction">✚ Перекрёсток</button>
     <button class="toolBtn" data-tool="room">▭ Камера</button>
     <button class="toolBtn" data-tool="shaft">⇕ Шахта</button>
@@ -182,10 +199,102 @@
   if (!cfg.start) cfg.start = { level: cfg.levels[0].id, at: [cfg.world.size.x / 2, cfg.world.size.z / 2], yaw: 0 };
 
   // ============================================================
+  //  Типы туннелей
+  // ============================================================
+  // Поле "type" у туннеля необязательное: если его нет, движок и редактор
+  // считают туннель старым — "concrete" (трапеция в сечении, бетон).
+  var TUNNEL_TYPES = [
+    { id: 'concrete', n: 1, label: 'Как есть (трапеция, бетон)',
+      hint: 'текущее строение выработки' },
+    { id: 'rect', n: 2, label: 'Прямоугольный в сечении',
+      hint: 'вертикальные стены, плоский потолок' },
+    { id: 'rectWood', n: 3, label: 'Прямоугольный с деревянными крепями',
+      hint: 'стойки и верхняки из бруса' },
+    { id: 'trapezoidConcrete', n: 4, label: 'Трапеция с бетонными крепями',
+      hint: 'рамы с плечиками, как на фото' },
+    { id: 'rock', n: 5, label: 'Неровная порода',
+      hint: 'рваные стены, завал в тупике' }
+  ];
+  var TUNNEL_TYPE_BY_ID = {};
+  TUNNEL_TYPES.forEach(function (tt) { TUNNEL_TYPE_BY_ID[tt.id] = tt; });
+
+  var TUNNEL_COLORS = {
+    concrete: 'rgba(90,140,90,0.62)',
+    rect: 'rgba(105,140,180,0.62)',
+    rectWood: 'rgba(185,140,80,0.62)',
+    trapezoidConcrete: 'rgba(170,175,180,0.62)',
+    rock: 'rgba(145,112,82,0.68)'
+  };
+
+  function tunnelTypeInfo(id) {
+    return TUNNEL_TYPE_BY_ID[id] || TUNNEL_TYPE_BY_ID.concrete;
+  }
+  function tunnelTypeOptions() {
+    return TUNNEL_TYPES.map(function (tt) {
+      return { value: tt.id, label: tt.n + '. ' + tt.label };
+    });
+  }
+  // Детерминированный псевдослучайный 0..1 — чтобы карта не «дрожала» при перерисовке.
+  function hash01(a, b, s) {
+    var n = Math.imul(a | 0, 374761393) ^ Math.imul(b | 0, 668265263) ^ Math.imul(s | 0, 2246822519);
+    n = Math.imul(n ^ (n >>> 13), 1274126177);
+    n ^= n >>> 16;
+    return (n >>> 0) / 4294967295;
+  }
+
+  // Тупик: конец туннеля не примыкает ни к другой выработке, ни к перекрёстку,
+  // камере или шахте на том же горизонте.
+  function tunnelEndIsDead(t, ex, ez) {
+    var i;
+    for (i = 0; i < cfg.tunnels.length; i++) {
+      var same = cfg.tunnels[i];
+      if (same === t || same.level !== t.level) continue;
+      var os = cfg.world.tunnelStyles[same.style || 'main'] || cfg.world.tunnelStyles.main;
+      if (pointToSegmentDist(ex, ez, same.from[0], same.from[1], same.to[0], same.to[1]) <=
+          Math.max(1.3, os.floorWidth / 2 + 0.6)) return false;
+    }
+    for (i = 0; i < cfg.junctions.length; i++) {
+      var ju = cfg.junctions[i];
+      if (ju.level !== t.level) continue;
+      var jst = cfg.world.tunnelStyles[ju.style || 'main'] || cfg.world.tunnelStyles.main;
+      if (Math.hypot(ex - ju.at[0], ez - ju.at[1]) <= jst.floorWidth / 2 + 1.1) return false;
+    }
+    for (i = 0; i < cfg.rooms.length; i++) {
+      var rm = cfg.rooms[i];
+      if (rm.level !== t.level) continue;
+      if (Math.abs(ex - rm.center[0]) <= rm.size[0] / 2 + 1 &&
+          Math.abs(ez - rm.center[1]) <= rm.size[1] / 2 + 1) return false;
+    }
+    for (i = 0; i < cfg.shafts.length; i++) {
+      var sh = cfg.shafts[i];
+      if (sh.fromLevel !== t.level && sh.toLevel !== t.level) continue;
+      if (Math.hypot(ex - sh.at[0], ez - sh.at[1]) <= (cfg.world.shaftSize || 2) / 2 + 1.1) return false;
+    }
+    return true;
+  }
+
+  // Кучка камней — завал в тупике (только для туннелей из породы).
+  function drawRubble(px, py, seed, unitPx) {
+    var r0 = Math.max(2.2, unitPx * 0.3);
+    for (var i = 0; i < 9; i++) {
+      var h1 = hash01(seed, i, 71), h2 = hash01(seed, i, 73), h3 = hash01(seed, i, 79);
+      var rx = px + (h1 - 0.5) * r0 * 2.2;
+      var ry = py + (h2 - 0.5) * r0 * 2.2;
+      var rr = r0 * (0.45 + h3 * 0.6);
+      ctx.fillStyle = 'rgba(78,62,48,0.95)';
+      ctx.strokeStyle = 'rgba(176,146,110,0.85)';
+      ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.arc(rx, ry, rr, 0, Math.PI * 2);
+      ctx.fill(); ctx.stroke();
+    }
+  }
+
+  // ============================================================
   //  Состояние редактора
   // ============================================================
   var currentLevelId = cfg.levels[0].id;
   var tool = 'select';
+  var newTunnelType = 'concrete';
   var selected = null;
   var view = { scale: 6, ox: 0, oy: 0 };
   var drag = null;
@@ -348,9 +457,60 @@
       var b = worldToScreen(t.to[0], t.to[1]);
       var st = cfg.world.tunnelStyles[t.style || 'main'] || cfg.world.tunnelStyles.main;
       var wpx = Math.max(3, st.floorWidth * view.scale);
-      ctx.strokeStyle = 'rgba(90,140,90,0.62)';
+      var tt = t.type || 'concrete';
+      var dxs = b.x - a.x, dys = b.y - a.y;
+      var slen = Math.sqrt(dxs * dxs + dys * dys) || 1;
+      var nrmX = -dys / slen, nrmY = dxs / slen;   // нормаль в экранных координатах
+      var halfPx = wpx / 2;
+
+      ctx.strokeStyle = TUNNEL_COLORS[tt] || TUNNEL_COLORS.concrete;
       ctx.lineWidth = wpx; ctx.lineCap = 'round';
       ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+      ctx.lineCap = 'butt';
+
+      // Крепи: поперечные штрихи с шагом, как в игре.
+      if (tt === 'rectWood' || tt === 'trapezoidConcrete') {
+        var stepPx = (tt === 'rectWood' ? 1.6 : 2.1) * view.scale;
+        if (stepPx > 5) {
+          ctx.strokeStyle = tt === 'rectWood' ? 'rgba(240,205,140,0.85)' : 'rgba(230,232,236,0.8)';
+          ctx.lineWidth = 1.6;
+          for (var sd = stepPx * 0.6; sd < slen - 1; sd += stepPx) {
+            var mxp = a.x + dxs * (sd / slen), myp = a.y + dys * (sd / slen);
+            ctx.beginPath();
+            ctx.moveTo(mxp - nrmX * halfPx, myp - nrmY * halfPx);
+            ctx.lineTo(mxp + nrmX * halfPx, myp + nrmY * halfPx);
+            ctx.stroke();
+          }
+        }
+      }
+
+      // Порода: рваные края и завал на глухом конце.
+      if (tt === 'rock') {
+        ctx.strokeStyle = 'rgba(120,96,74,0.9)';
+        ctx.lineWidth = 1.2;
+        for (var side = -1; side <= 1; side += 2) {
+          var edgeSteps = Math.max(2, Math.min(48, Math.round(slen / 8)));
+          ctx.beginPath();
+          for (var ek = 0; ek <= edgeSteps; ek++) {
+            var te = ek / edgeSteps;
+            var jitPx = (hash01(Math.round(te * 997), side, 13) - 0.5) * Math.min(6, halfPx * 0.5);
+            var xk = a.x + dxs * te + nrmX * (halfPx + jitPx) * side;
+            var yk = a.y + dys * te + nrmY * (halfPx + jitPx) * side;
+            if (ek === 0) ctx.moveTo(xk, yk); else ctx.lineTo(xk, yk);
+          }
+          ctx.stroke();
+        }
+        var seedBase = Math.round(t.from[0] * 31 + t.from[1] * 17 + t.to[0] * 13 + t.to[1] * 7);
+        if (tunnelEndIsDead(t, t.from[0], t.from[1])) {
+          var pf = worldToScreen(t.from[0], t.from[1]);
+          drawRubble(pf.x, pf.y, seedBase + 1, st.floorWidth * view.scale);
+        }
+        if (tunnelEndIsDead(t, t.to[0], t.to[1])) {
+          var pt = worldToScreen(t.to[0], t.to[1]);
+          drawRubble(pt.x, pt.y, seedBase + 2, st.floorWidth * view.scale);
+        }
+      }
+
       if (t.rails) {
         ctx.strokeStyle = 'rgba(220,190,80,0.85)';
         ctx.lineWidth = 1.5;
@@ -358,6 +518,22 @@
         ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
         ctx.setLineDash([]);
       }
+
+      // Бейдж с номером типа — чтобы типы читались на карте.
+      if (tt !== 'concrete' && view.scale > 3) {
+        var bx = (a.x + b.x) / 2, by = (a.y + b.y) / 2;
+        ctx.fillStyle = 'rgba(10,12,10,0.78)';
+        ctx.fillRect(bx - 6, by - 6, 12, 12);
+        ctx.strokeStyle = 'rgba(200,220,200,0.6)';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(bx - 6, by - 6, 12, 12);
+        ctx.fillStyle = '#d8e8d8';
+        ctx.font = 'bold 9px sans-serif';
+        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText(String(tunnelTypeInfo(tt).n), bx, by);
+        ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+      }
+
       ctx.fillStyle = '#7ad07a';
       ctx.beginPath(); ctx.arc(a.x, a.y, 2.5, 0, Math.PI * 2); ctx.fill();
       ctx.beginPath(); ctx.arc(b.x, b.y, 2.5, 0, Math.PI * 2); ctx.fill();
@@ -570,11 +746,16 @@
     if (pendingTunnel && tool === 'tunnel') {
       var a3 = worldToScreen(pendingTunnel.from[0], pendingTunnel.from[1]);
       var b3 = worldToScreen(pendingTunnel.to[0], pendingTunnel.to[1]);
-      ctx.strokeStyle = 'rgba(150,255,150,0.75)';
+      ctx.strokeStyle = TUNNEL_COLORS[newTunnelType] || TUNNEL_COLORS.concrete;
       ctx.lineWidth = 3;
       ctx.setLineDash([6, 4]);
       ctx.beginPath(); ctx.moveTo(a3.x, a3.y); ctx.lineTo(b3.x, b3.y); ctx.stroke();
       ctx.setLineDash([]);
+      ctx.fillStyle = 'rgba(220,240,220,0.9)';
+      ctx.font = 'bold 10px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(String(tunnelTypeInfo(newTunnelType).n), (a3.x + b3.x) / 2, (a3.y + b3.y) / 2 - 7);
+      ctx.textAlign = 'left';
     }
 
     // Заголовок уровня
@@ -701,7 +882,10 @@
         var from = pendingTunnel.from;
         var to = [Math.round(w.x), Math.round(w.z)];
         if (from[0] !== to[0] || from[1] !== to[1]) {
-          var newT = { id: nextId('t'), level: currentLevelId, style: 'main', rails: true, from: from, to: to };
+          var newT = {
+            id: nextId('t'), level: currentLevelId, style: 'main',
+            type: newTunnelType, rails: true, from: from, to: to
+          };
           cfg.tunnels.push(newT);
           selected = { type: 'tunnel', obj: newT, arrayName: 'tunnels' };
           renderProps();
@@ -856,6 +1040,7 @@
       btn.classList.add('active');
       tool = btn.getAttribute('data-tool');
       pendingTunnel = null;
+      renderToolOptions();
       renderProps();
       redraw();
     });
@@ -913,6 +1098,12 @@
     bindLevelInputs(lv);
     bindWorldInputs();
     bindObjectInputs(obj);
+
+    // Смена типа туннеля меняет и текст-подсказку — перерисовываем панель.
+    var typeSel = propsEl.querySelector('select[data-key="type"]');
+    if (typeSel) {
+      typeSel.addEventListener('change', function () { renderProps(); redraw(); });
+    }
 
     var delBtn = propsEl.querySelector('#btnDelSel');
     if (delBtn) {
@@ -1445,12 +1636,48 @@
     return Object.keys(cfg.world.tunnelStyles || { main: {}, branch: {} });
   }
 
+  // ============================================================
+  //  Панель опций инструмента «Туннель»
+  // ============================================================
+  function renderToolOptions() {
+    var el = document.getElementById('tunnelOptions');
+    if (!el) return;
+    el.style.display = (tool === 'tunnel') ? 'flex' : 'none';
+    if (el.getAttribute('data-built') !== '1') {
+      var h = '<div class="section">Тип туннеля</div>';
+      TUNNEL_TYPES.forEach(function (tt) {
+        h += '<label class="typeOpt">' +
+             '<input type="radio" name="tunnelType" value="' + esc(tt.id) + '"' +
+             (tt.id === newTunnelType ? ' checked' : '') + '>' +
+             '<span class="num">' + tt.n + '</span>' + esc(tt.label) +
+             '<span class="typeHint">' + esc(tt.hint) + '</span></label>';
+      });
+      el.innerHTML = h;
+      el.setAttribute('data-built', '1');
+      el.querySelectorAll('input[name="tunnelType"]').forEach(function (r) {
+        r.addEventListener('change', function () {
+          newTunnelType = r.value;
+          setStatus('Тип нового туннеля: ' + tunnelTypeInfo(newTunnelType).label);
+          redraw();
+        });
+      });
+    }
+    el.querySelectorAll('input[name="tunnelType"]').forEach(function (r) {
+      r.checked = (r.value === newTunnelType);
+    });
+  }
+
   function renderFieldsFor(type, obj) {
     var h = '';
     if (type === 'tunnel') {
       h += fieldText('ID', 'id', obj.id);
       h += fieldSelect('Уровень', 'level', obj.level, levelOptions(), 'int');
       h += fieldSelect('Стиль', 'style', obj.style || 'main', styleOptions());
+      h += fieldSelect('Тип туннеля', 'type', obj.type || 'concrete', tunnelTypeOptions());
+      h += '<p class="hint" style="margin-top:2px;">' +
+           esc(tunnelTypeInfo(obj.type || 'concrete').n + '. ' +
+               tunnelTypeInfo(obj.type || 'concrete').label) + ' — ' +
+           esc(tunnelTypeInfo(obj.type || 'concrete').hint) + '</p>';
       h += fieldCheckbox('Рельсы', 'rails', obj.rails);
       h += fieldVec2('От (x, z)', 'from', obj.from, true);
       h += fieldVec2('До (x, z)', 'to', obj.to, true);
@@ -1658,6 +1885,7 @@
   //  Старт
   // ============================================================
   renderLevelTabs();
+  renderToolOptions();
   renderProps();
   requestAnimationFrame(function () {
     resizeCanvas();

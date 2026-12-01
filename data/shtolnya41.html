@@ -186,13 +186,17 @@
   var sources = [];
   var signRequests = [];
   var railSegments = [];
+  var propSegments = [];   // крепи, бетонные рамы, завалы (vertex colors)
+  var rockCells = null;    // воксели, которые рисуются «сырой» породой
+  var WORLD_CFG = null;    // конфиг, нужен хелперам поиска тупиков
   var cartPlacements = [];
   var diagonalRails = []; // сюда будем складывать рельсы для диагональных туннелей
   var startPos = null;
 
   var stoneMesh = null, uranMesh = null, crystalMesh = null, railMesh = null, ladderMesh = null;
-  var concreteTex = null;
-  var stoneMat, uranMat, crystalMat, railMat, ladderMat;
+  var rockMesh = null, propMesh = null;
+  var concreteTex = null, rockTex = null;
+  var stoneMat, uranMat, crystalMat, railMat, ladderMat, rockMat, propMat;
 
   var PLAYER = {
     pos: new THREE.Vector3(), vel: new THREE.Vector3(),
@@ -288,6 +292,11 @@
     concreteTex = makeConcreteTexture(cfg.textures.concrete);
     var m = cfg.materials;
     stoneMat = new THREE.MeshLambertMaterial({ map: concreteTex, vertexColors: true, side: THREE.DoubleSide });
+    // Сырая порода для туннелей типа "rock": своя текстура, без бетонных рамок.
+    rockTex = makeRockTexture(cfg.textures && cfg.textures.rock);
+    rockMat = new THREE.MeshLambertMaterial({ map: rockTex, vertexColors: true, side: THREE.DoubleSide });
+    // Крепи, рамы и завалы — только vertex colors, как у рельсов и лестниц.
+    propMat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
     uranMat = new THREE.MeshLambertMaterial({
       map: concreteTex,
       color: new THREE.Color(m.uranium.color),
@@ -517,6 +526,83 @@
     return tex;
   }
 
+  // Генератор 4: неровная порода (тёмный камень без рамок)
+  function paintRock(ctx, size, p) {
+    ctx.fillStyle = p.baseColor || "#4a423a";
+    ctx.fillRect(0, 0, size, size);
+
+    var nVar = p.noiseVariance != null ? p.noiseVariance : 46;
+    var nCount = p.noiseCount != null ? p.noiseCount : 9000;
+    for (var i = 0; i < nCount; i++) {
+      var v = (Math.random() * 2 - 1) * nVar;
+      var rc = Math.round(78 + v), gc = Math.round(70 + v * 0.9), bc = Math.round(56 + v * 0.8);
+      speck(ctx, size, Math.random() * size, Math.random() * size, 1.6, 1.6,
+            "rgba(" + rc + "," + gc + "," + bc + ",0.42)");
+    }
+
+    var stones = p.stoneCount != null ? p.stoneCount : 28;
+    for (var s = 0; s < stones; s++) {
+      var x = Math.random() * size, y = Math.random() * size;
+      var r = 7 + Math.random() * 26;
+      var nv = 5 + Math.floor(Math.random() * 4);
+      var verts = [];
+      for (var k = 0; k < nv; k++) {
+        var ang = (k / nv) * Math.PI * 2 + Math.random() * 0.55;
+        var rr = r * (0.6 + Math.random() * 0.45);
+        verts.push([Math.cos(ang) * rr, Math.sin(ang) * rr]);
+      }
+      var tone = (Math.random() - 0.5) * 34;
+      (function (x, y, r, verts, tone) {
+        drawWrapped(ctx, size, x, y, r, function (cx, cy) {
+          ctx.beginPath();
+          for (var v2 = 0; v2 < verts.length; v2++) {
+            var vx = cx + verts[v2][0], vy = cy + verts[v2][1];
+            if (v2 === 0) ctx.moveTo(vx, vy); else ctx.lineTo(vx, vy);
+          }
+          ctx.closePath();
+          var cr = Math.round(96 + tone), cg = Math.round(88 + tone * 0.9), cb = Math.round(72 + tone * 0.8);
+          var grad = ctx.createRadialGradient(cx - r * 0.3, cy - r * 0.3, 0, cx, cy, r);
+          grad.addColorStop(0, "rgb(" + Math.min(255, cr + 22) + "," + Math.min(255, cg + 22) + "," + Math.min(255, cb + 20) + ")");
+          grad.addColorStop(1, "rgb(" + Math.max(0, cr - 26) + "," + Math.max(0, cg - 24) + "," + Math.max(0, cb - 20) + ")");
+          ctx.fillStyle = grad;
+          ctx.fill();
+          ctx.strokeStyle = "rgba(24,20,16,0.5)";
+          ctx.lineWidth = 1.5;
+          ctx.stroke();
+        });
+      })(x, y, r, verts, tone);
+    }
+
+    var cracks = p.crackCount != null ? p.crackCount : 12;
+    ctx.strokeStyle = "rgba(20,16,12,0.45)";
+    for (var c = 0; c < cracks; c++) {
+      ctx.lineWidth = 0.8 + Math.random() * 1.4;
+      ctx.beginPath();
+      var x0 = Math.random() * size, y0 = Math.random() * size;
+      ctx.moveTo(x0, y0);
+      for (var j = 0; j < 4; j++) {
+        x0 += (Math.random() - 0.5) * 30;
+        y0 += (Math.random() - 0.5) * 30;
+        ctx.lineTo(x0, y0);
+      }
+      ctx.stroke();
+    }
+  }
+
+  function makeRockTexture(texCfg) {
+    var p = (texCfg && texCfg.params) || {};
+    var size = p.size || 128;
+    var cv = document.createElement("canvas");
+    cv.width = cv.height = size;
+    var ctx = cv.getContext("2d");
+    paintRock(ctx, size, p);
+    var tex = new THREE.CanvasTexture(cv);
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(2, 2);
+    tex.anisotropy = 4;
+    return tex;
+  }
+
   // ============================================================
   //  Утилиты
   // ============================================================
@@ -546,12 +632,14 @@
   // ============================================================
   //  Вырезание в воксельной сетке
   // ============================================================
-  function carveTrapezoidX(x0, x1, zc, yFloor, floorW, ceilW, height) {
+  function carveTrapezoidX(x0, x1, zc, yFloor, floorW, ceilW, height, jitter) {
     var xMin = Math.floor(Math.min(x0, x1)), xMax = Math.ceil(Math.max(x0, x1));
     for (var x = xMin; x <= xMax; x++) {
+      // jitter — неровные стены (тип "rock"): ширина гуляет по длине.
+      var jag = jitter ? (hash3(x, 11, 29, 31) - 0.5) * 2 * jitter : 0;
       for (var h = 0; h < height; h++) {
         var t = height > 1 ? h / (height - 1) : 0;
-        var w = floorW + (ceilW - floorW) * t;
+        var w = floorW + (ceilW - floorW) * t + jag;
         var halfW = w / 2;
         var y = yFloor + h;
         var z0 = Math.floor(zc - halfW), z1 = Math.ceil(zc + halfW);
@@ -559,12 +647,13 @@
       }
     }
   }
-  function carveTrapezoidZ(z0, z1, xc, yFloor, floorW, ceilW, height) {
+  function carveTrapezoidZ(z0, z1, xc, yFloor, floorW, ceilW, height, jitter) {
     var zMin = Math.floor(Math.min(z0, z1)), zMax = Math.ceil(Math.max(z0, z1));
     for (var z = zMin; z <= zMax; z++) {
+      var jag = jitter ? (hash3(z, 17, 23, 37) - 0.5) * 2 * jitter : 0;
       for (var h = 0; h < height; h++) {
         var t = height > 1 ? h / (height - 1) : 0;
-        var w = floorW + (ceilW - floorW) * t;
+        var w = floorW + (ceilW - floorW) * t + jag;
         var halfW = w / 2;
         var y = yFloor + h;
         var x0i = Math.floor(xc - halfW), x1i = Math.ceil(xc + halfW);
@@ -632,7 +721,7 @@
   }
 
     // Туннель по произвольной прямой (для диагоналей).
-  function carveTunnelLine(x0, z0, x1, z1, yFloor, floorW, ceilW, height) {
+  function carveTunnelLine(x0, z0, x1, z1, yFloor, floorW, ceilW, height, jitter) {
     var dx = x1 - x0, dz = z1 - z0;
     var len = Math.sqrt(dx * dx + dz * dz);
     if (len < 0.5) {
@@ -655,9 +744,10 @@
       var t = i / steps;
       var cx = x0 + dx * t;
       var cz = z0 + dz * t;
+      var jagL = jitter ? (hash3(i, 3, 7, 33) - 0.5) * 2 * jitter : 0;
       for (var h = 0; h < height; h++) {
         var th = height > 1 ? h / (height - 1) : 0;
-        var w = floorW + (ceilW - floorW) * th;
+        var w = floorW + (ceilW - floorW) * th + jagL;
         var halfW = w / 2;
         var y = yFloor + h;
         var xi0 = Math.floor(cx - halfW), xi1 = Math.ceil(cx + halfW);
@@ -748,14 +838,320 @@
   }
 
   // ============================================================
+  //  Типы туннелей: крепи, рамы, порода, завалы
+  // ============================================================
+  var ROCK_TINT = [1.06, 0.97, 0.86];
+
+  function pointSegDist(px, pz, x0, z0, x1, z1) {
+    var dx = x1 - x0, dz = z1 - z0;
+    var len2 = dx * dx + dz * dz;
+    if (len2 < 1e-6) return Math.sqrt((px - x0) * (px - x0) + (pz - z0) * (pz - z0));
+    var t = ((px - x0) * dx + (pz - z0) * dz) / len2;
+    t = t < 0 ? 0 : (t > 1 ? 1 : t);
+    var cx = x0 + t * dx, cz = z0 + t * dz;
+    return Math.sqrt((px - cx) * (px - cx) + (pz - cz) * (pz - cz));
+  }
+
+  function addPropBox(cx, cy, cz, sx, sy, sz, ax, az, r, g, b) {
+    propSegments.push({ cx: cx, cy: cy, cz: cz, sx: sx, sy: sy, sz: sz, ax: ax, az: az, r: r, g: g, b: b });
+  }
+
+  // Стены выработки режутся по вокселям, поэтому её фактическая ширина больше
+  // floorWidth (и несимметрична оси линии). Меряем лучом по сетке — так крепи
+  // встают от стенки до стенки.
+  function propWallDist(cx, cz, dx, dz, row, maxD) {
+    var step = 0.08;
+    for (var d = step; d <= maxD; d += step) {
+      if (solidAt(Math.floor(cx + dx * d), row, Math.floor(cz + dz * d))) return d;
+    }
+    return maxD;
+  }
+
+  // Расстояния до стен слева и справа от (cx, cz) вдоль нормали (px, pz).
+  function propSpan(cx, cz, px, pz, row, maxD) {
+    return {
+      l: propWallDist(cx, cz, -px, -pz, row, maxD),
+      r: propWallDist(cx, cz, px, pz, row, maxD)
+    };
+  }
+
+  // Брусок с произвольной ориентацией: локальная X — вдоль ax, локальная Z — вдоль az.
+  function pushBoxBasis(cx, cy, cz, sx, sy, sz, ax, az, posArr, norArr, colArr, idxArr, r, g, b) {
+    var al = Math.sqrt(ax[0]*ax[0] + ax[1]*ax[1] + ax[2]*ax[2]) || 1;
+    var X = [ax[0]/al, ax[1]/al, ax[2]/al];
+    var dot = az[0]*X[0] + az[1]*X[1] + az[2]*X[2];
+    var Z0 = [az[0] - X[0]*dot, az[1] - X[1]*dot, az[2] - X[2]*dot];
+    var zl = Math.sqrt(Z0[0]*Z0[0] + Z0[1]*Z0[1] + Z0[2]*Z0[2]);
+    if (zl < 1e-4) { Z0 = [0, 0, 1]; zl = 1; }
+    var Z = [Z0[0]/zl, Z0[1]/zl, Z0[2]/zl];
+    var Y = [Z[1]*X[2] - Z[2]*X[1], Z[2]*X[0] - Z[0]*X[2], Z[0]*X[1] - Z[1]*X[0]];
+    var hx = sx/2, hy = sy/2, hz = sz/2;
+    var verts = [
+      [-hx,-hy,-hz], [ hx,-hy,-hz], [ hx, hy,-hz], [-hx, hy,-hz],
+      [-hx,-hy, hz], [ hx,-hy, hz], [ hx, hy, hz], [-hx, hy, hz]
+    ];
+    var wv = [];
+    for (var i = 0; i < 8; i++) {
+      var lx = verts[i][0], ly = verts[i][1], lz = verts[i][2];
+      wv.push([
+        cx + X[0]*lx + Y[0]*ly + Z[0]*lz,
+        cy + X[1]*lx + Y[1]*ly + Z[1]*lz,
+        cz + X[2]*lx + Y[2]*ly + Z[2]*lz
+      ]);
+    }
+    var faces = [[0,1,2,3],[5,4,7,6],[4,0,3,7],[1,5,6,2],[3,2,6,7],[4,5,1,0]];
+    for (var f = 0; f < 6; f++) {
+      var fv = faces[f];
+      var base = posArr.length / 3;
+      var A = wv[fv[0]], B = wv[fv[1]], C = wv[fv[2]];
+      var e1 = [B[0]-A[0], B[1]-A[1], B[2]-A[2]];
+      var e2 = [C[0]-A[0], C[1]-A[1], C[2]-A[2]];
+      var nx = e1[1]*e2[2] - e1[2]*e2[1];
+      var ny = e1[2]*e2[0] - e1[0]*e2[2];
+      var nz = e1[0]*e2[1] - e1[1]*e2[0];
+      var nl = Math.sqrt(nx*nx + ny*ny + nz*nz) || 1;
+      nx/=nl; ny/=nl; nz/=nl;
+      for (var k = 0; k < 4; k++) {
+        var v = wv[fv[k]];
+        posArr.push(v[0], v[1], v[2]);
+        norArr.push(nx, ny, nz);
+        colArr.push(r, g, b);
+      }
+      idxArr.push(base, base+1, base+2, base, base+2, base+3);
+    }
+  }
+
+  // Тупик: конец выработки не примыкает ни к туннелю, ни к перекрёстку,
+  // камере или шахте на том же уровне.
+  function tunnelEndIsDead(t, ex, ez, levelId) {
+    var c = WORLD_CFG;
+    if (!c) return false;
+    var i;
+    for (i = 0; i < c.tunnels.length; i++) {
+      var o = c.tunnels[i];
+      if (o === t || o.level !== levelId) continue;
+      var os = c.world.tunnelStyles[o.style || "main"] || { floorWidth: 2 };
+      if (pointSegDist(ex, ez, o.from[0], o.from[1], o.to[0], o.to[1]) <=
+          Math.max(1.3, os.floorWidth * 0.5 + 0.6)) return false;
+    }
+    for (i = 0; i < c.junctions.length; i++) {
+      var ju = c.junctions[i];
+      if (ju.level !== levelId) continue;
+      var js = c.world.tunnelStyles[ju.style || "main"] || { floorWidth: 2 };
+      if (Math.sqrt(Math.pow(ex - ju.at[0], 2) + Math.pow(ez - ju.at[1], 2)) <=
+          js.floorWidth * 0.5 + 1.1) return false;
+    }
+    for (i = 0; i < c.rooms.length; i++) {
+      var rm = c.rooms[i];
+      if (rm.level !== levelId) continue;
+      if (Math.abs(ex - rm.center[0]) <= rm.size[0] / 2 + 1 &&
+          Math.abs(ez - rm.center[1]) <= rm.size[1] / 2 + 1) return false;
+    }
+    for (i = 0; i < c.shafts.length; i++) {
+      var sh = c.shafts[i];
+      if (sh.fromLevel !== levelId && sh.toLevel !== levelId) continue;
+      if (Math.sqrt(Math.pow(ex - sh.at[0], 2) + Math.pow(ez - sh.at[1], 2)) <=
+          (c.world.shaftSize || 2) * 0.5 + 1.1) return false;
+    }
+    return true;
+  }
+
+  // Крепи/рамы/завалы вдоль выработки (по её типу).
+  function addTunnelProps(t, tt, ty, floorW, ceilW) {
+    var dx = t.to[0] - t.from[0], dz = t.to[1] - t.from[1];
+    var len = Math.sqrt(dx * dx + dz * dz);
+    if (len < 1.2) return;
+    var ux = dx / len, uz = dz / len;      // вдоль выработки
+    var px = -uz, pz = ux;                 // поперёк
+    var AX = [ux, 0, uz], AZ = [px, 0, pz];
+    var H = TUNNEL_HEIGHT;
+
+    if (tt === "rectWood") {
+      // Деревянные крепи: стойки по стенам, верхняки, продольные затяжки, раскосы.
+      // Пролёт кадра — по фактическим воксельным стенам, от стенки до стенки.
+      var stepW = 1.6;
+      var maxW = Math.max(floorW * 0.5 + 2.4, 4);
+      for (var i = 0; i * stepW + 0.5 <= len - 0.4; i++) {
+        var dW = 0.5 + i * stepW;
+        var cxW = t.from[0] + ux * dW, czW = t.from[1] + uz * dW;
+        var vW = hash3(Math.round(cxW * 4), i, Math.round(czW * 4), 11);
+        var rr = 0.40 + vW * 0.13, gg = 0.28 + vW * 0.10, bb = 0.16 + vW * 0.07;
+        var spW = propSpan(cxW, czW, px, pz, ty, maxW);
+        for (var rh = 1; rh < H; rh++) {
+          var sph = propSpan(cxW, czW, px, pz, ty + rh, maxW);
+          if (sph.l > spW.l) spW.l = sph.l;
+          if (sph.r > spW.r) spW.r = sph.r;
+        }
+        var uL = -spW.l + 0.04, uR = spW.r - 0.04;   // 0.04 — внахлёст к стене
+        var uM = (uL + uR) / 2, spanW = uR - uL;
+        var bxW = cxW + px * uM, bzW = czW + pz * uM;
+        for (var sd = -1; sd <= 1; sd += 2) {
+          addPropBox(bxW + px * (spanW / 2 - 0.09) * sd, ty + (H - 0.28) / 2,
+                     bzW + pz * (spanW / 2 - 0.09) * sd,
+                     0.18, H - 0.28, 0.18, AX, AZ, rr, gg, bb);
+        }
+        addPropBox(bxW, ty + H - 0.16, bzW, 0.22, 0.22, spanW + 0.12, AX, AZ,
+                   rr * 0.92, gg * 0.92, bb * 0.92);
+        if (i % 3 === 1) {
+          addPropBox(bxW, ty + H - 0.36, bzW, stepW + 0.12, 0.09, 0.20, AX, AZ,
+                     rr * 0.84, gg * 0.84, bb * 0.84);
+        }
+        if (i % 2 === 0) {
+          var bside = (i % 4 === 0) ? -1 : 1;
+          addPropBox(bxW + px * (spanW / 2 - 0.30) * bside, ty + 1.05,
+                     bzW + pz * (spanW / 2 - 0.30) * bside,
+                     0.12, 1.35, 0.12,
+                     [ux + px * 0.30 * bside, 1.05, uz + pz * 0.30 * bside], AZ,
+                     rr * 0.8, gg * 0.8, bb * 0.8);
+        }
+      }
+      return;
+    }
+
+    if (tt === "trapezoidConcrete") {
+      // Бетонные рамы: стойки, наклонные плечи и потолочная балка (как на фото).
+      // Рама тянется по фактическим стенам: стойки — по нижним рядам сечения,
+      // балка — по верхнему (верхний ряд вырезки уже, поэтому он мерится отдельно).
+      var stepC = 2.1;
+      var maxC = Math.max(floorW * 0.5 + 2.4, 4);
+      var postH = H * 0.62;
+      var riseC = H - postH - 0.22;
+      for (var j = 0; j * stepC + 0.6 <= len - 0.5; j++) {
+        var dC = 0.6 + j * stepC;
+        var cxC = t.from[0] + ux * dC, czC = t.from[1] + uz * dC;
+        var g0 = 0.60 + hash3(Math.round(cxC * 4), j, Math.round(czC * 4), 23) * 0.17;
+        var soot = hash3(Math.round(cxC * 4), j, Math.round(czC * 4), 29);
+        var cr = g0 * (1 - soot * 0.30), cg = g0 * (0.99 - soot * 0.27), cb = g0 * (0.94 - soot * 0.24);
+        var spF = propSpan(cxC, czC, px, pz, ty, maxC);
+        for (var rf = 1; rf < H - 1; rf++) {
+          var spf = propSpan(cxC, czC, px, pz, ty + rf, maxC);
+          if (spf.l > spF.l) spF.l = spf.l;
+          if (spf.r > spF.r) spF.r = spf.r;
+        }
+        var spT = propSpan(cxC, czC, px, pz, ty + H - 1, maxC);
+        var uLf = -spF.l + 0.04, uRf = spF.r - 0.04;
+        var uLt = -spT.l + 0.04, uRt = spT.r - 0.04;
+        for (var sd2 = -1; sd2 <= 1; sd2 += 2) {
+          var uPost = (sd2 < 0) ? (uLf + 0.13) : (uRf - 0.13);
+          addPropBox(cxC + px * uPost, ty + postH / 2, czC + pz * uPost,
+                     0.26, postH, 0.26, AX, AZ, cr, cg, cb);
+          // Плечо: низ у стойки (снаружи), верх у торца балки (внутри) — трапеция.
+          var uTop = (sd2 < 0) ? uLt : uRt;
+          var run = uTop - uPost;
+          var shLen = Math.sqrt(run * run + riseC * riseC) + 0.12;
+          addPropBox(cxC + px * ((uPost + uTop) / 2), ty + postH + riseC / 2,
+                     czC + pz * ((uPost + uTop) / 2),
+                     shLen, 0.24, 0.30, [px * run, riseC, pz * run], AX,
+                     cr * 0.93, cg * 0.93, cb * 0.93);
+        }
+        addPropBox(cxC + px * ((uLt + uRt) / 2), ty + H - 0.17,
+                   czC + pz * ((uLt + uRt) / 2),
+                   0.34, 0.28, (uRt - uLt) + 0.12, AX, AZ, cr, cg, cb);
+      }
+      return;
+    }
+
+    if (tt === "rock") {
+      // Завал в тупике: куча камней в сечении выработки.
+      if (tunnelEndIsDead(t, t.from[0], t.from[1], t.level)) {
+        addRockPile(t.from[0], t.from[1], ty, ux, uz, px, pz, floorW);
+      }
+      if (tunnelEndIsDead(t, t.to[0], t.to[1], t.level)) {
+        addRockPile(t.to[0], t.to[1], ty, -ux, -uz, px, pz, floorW);
+      }
+    }
+  }
+
+  // Завал в тупике: «пробка» из камней на всё сечение выработки,
+  // от пола до потолка и от стены до стены, в два слоя по глубине.
+  function addRockPile(ex, ez, ty, inX, inZ, px, pz, floorW) {
+    var seedX = Math.round(ex * 10), seedZ = Math.round(ez * 10);
+    var maxD = Math.max(floorW * 0.5 + 2.4, 4);
+    var cxP = ex + inX * 0.9, czP = ez + inZ * 0.9;
+    var cellW = 0.6, cellH = 0.55;
+    var n = 0;
+    for (var li = 0; li < 2; li++) {
+      var depth = (li === 0) ? 0.25 : 0.85;
+      var bx = cxP + inX * depth, bz = czP + inZ * depth;
+      for (var yy = 0; yy <= TUNNEL_HEIGHT + 0.2; yy += cellH) {
+        var rowIdx = clamp(Math.floor(yy), 0, TUNNEL_HEIGHT - 1);
+        var sp = propSpan(bx, bz, px, pz, ty + rowIdx, maxD);
+        var uL = -sp.l + 0.05, uR = sp.r - 0.05;
+        if (uR - uL < 0.2) { uL = -floorW * 0.5; uR = floorW * 0.5; }
+        var cols = Math.max(1, Math.ceil((uR - uL) / cellW));
+        for (var ci = 0; ci < cols; ci++) {
+          var h1 = hash3(n, seedX, seedZ, 41);
+          var h2 = hash3(n, seedX, seedZ, 43);
+          var h3 = hash3(n, seedX, seedZ, 47);
+          var h4 = hash3(n, seedX, seedZ, 53);
+          var h5 = hash3(n, seedX, seedZ, 59);
+          var u = uL + (uR - uL) * (ci + 0.5) / cols + (h1 - 0.5) * 0.18;
+          var wy = ty + yy + cellH * 0.5 + (h2 - 0.5) * 0.18 + (li === 1 ? 0.16 : 0);
+          var size = cellW * (1.15 + h3 * 0.20);
+          var sy = cellH * (1.10 + h4 * 0.25);
+          var tone = 0.19 + h5 * 0.16;
+          var ang = h1 * Math.PI * 2;
+          var ca = Math.cos(ang), sa = Math.sin(ang);
+          addPropBox(bx + px * u, wy, bz + pz * u,
+                     size, sy, size * (0.75 + h2 * 0.5),
+                     [ca, (h2 - 0.5) * 0.8, sa], [-sa, (h3 - 0.5) * 0.6, ca],
+                     tone * 1.05, tone * 0.94, tone * 0.78);
+          n++;
+        }
+      }
+    }
+  }
+
+  // Помечаем воксели вокруг выработки из породы: они рисуются «сырым» камнем.
+  function markRockWalls(t, ty, floorW) {
+    var x0 = Math.min(t.from[0], t.to[0]), x1 = Math.max(t.from[0], t.to[0]);
+    var z0 = Math.min(t.from[1], t.to[1]), z1 = Math.max(t.from[1], t.to[1]);
+    var reach = floorW * 0.5 + 2.3;
+    var gx0 = Math.max(0, Math.floor(x0 - reach - 1)), gx1 = Math.min(WORLD_W - 1, Math.ceil(x1 + reach + 1));
+    var gz0 = Math.max(0, Math.floor(z0 - reach - 1)), gz1 = Math.min(WORLD_D - 1, Math.ceil(z1 + reach + 1));
+    var gy0 = Math.max(0, Math.floor(ty - 2)), gy1 = Math.min(WORLD_H - 1, Math.ceil(ty + TUNNEL_HEIGHT + 2));
+    for (var x = gx0; x <= gx1; x++) {
+      for (var z = gz0; z <= gz1; z++) {
+        var d = pointSegDist(x + 0.5, z + 0.5, t.from[0], t.from[1], t.to[0], t.to[1]);
+        if (d > reach) continue;
+        for (var y = gy0; y <= gy1; y++) {
+          var gi = gIdx(x, y, z);
+          if (grid[gi] !== 0) rockCells[gi] = 1;
+        }
+      }
+    }
+  }
+
+  function buildPropGeometry() {
+    var pos = [], nor = [], col = [], idx = [];
+    for (var i = 0; i < propSegments.length; i++) {
+      var s = propSegments[i];
+      pushBoxBasis(s.cx, s.cy, s.cz, s.sx, s.sy, s.sz, s.ax, s.az, pos, nor, col, idx, s.r, s.g, s.b);
+    }
+    if (propMesh) { scene.remove(propMesh); propMesh.geometry.dispose(); propMesh = null; }
+    if (!pos.length) return;
+    var geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute("normal", new THREE.Float32BufferAttribute(nor, 3));
+    geo.setAttribute("color", new THREE.Float32BufferAttribute(col, 3));
+    geo.setIndex(new THREE.Uint32BufferAttribute(idx, 1));
+    propMesh = new THREE.Mesh(geo, propMat);
+    propMesh.frustumCulled = false;
+    scene.add(propMesh);
+  }
+
+  // ============================================================
   //  Построение мира из конфигурации
   // ============================================================
   function buildWorld(cfg) {
+    WORLD_CFG = cfg;
     grid = new Uint8Array(WORLD_W * WORLD_H * WORLD_D);
     grid.fill(1);
+    rockCells = new Uint8Array(WORLD_W * WORLD_H * WORLD_D);
     sources.length = 0;
     signRequests.length = 0;
     railSegments.length = 0;
+    propSegments.length = 0;
     cartPlacements.length = 0;
 
     var levelY = {}, levelName = {};
@@ -772,26 +1168,37 @@
       var t = cfg.tunnels[ti];
       var ty = levelY[t.level];
       var st = cfg.world.tunnelStyles[t.style || "main"];
+      // Тип необязателен: старые карты без "type" строятся как раньше.
+      var tt = t.type || "concrete";
+      var floorW = st.floorWidth, ceilW = st.ceilWidth;
+
+      // Прямоугольное сечение: стены вертикальны, потолок плоский.
+      if (tt === "rect" || tt === "rectWood" || tt === "rock") ceilW = floorW;
+
+      // Порода: неровные стены — ширина гуляет по длине выработки.
+      var jag = (tt === "rock") ? 0.45 : 0;
+
       var dx = Math.abs(t.to[0] - t.from[0]);
       var dz = Math.abs(t.to[1] - t.from[1]);
 
       if (dx < 0.5 && dz >= 0.5) {
         // Осевой вдоль Z
-        carveTrapezoidZ(t.from[1], t.to[1], t.from[0], ty, st.floorWidth, st.ceilWidth, TUNNEL_HEIGHT);
+        carveTrapezoidZ(t.from[1], t.to[1], t.from[0], ty, floorW, ceilW, TUNNEL_HEIGHT, jag);
         if (t.rails) addRails(t.from[0], t.from[1], t.from[0], t.to[1], ty);
       } else if (dz < 0.5 && dx >= 0.5) {
         // Осевой вдоль X
-        carveTrapezoidX(t.from[0], t.to[0], t.from[1], ty, st.floorWidth, st.ceilWidth, TUNNEL_HEIGHT);
+        carveTrapezoidX(t.from[0], t.to[0], t.from[1], ty, floorW, ceilW, TUNNEL_HEIGHT, jag);
         if (t.rails) addRails(t.from[0], t.from[1], t.to[0], t.from[1], ty);
       } else {
         // Диагональный: вырезаем только воксели (стены/пол останутся воксельными)
-        carveTunnelLine(t.from[0], t.from[1], t.to[0], t.to[1], ty, st.floorWidth, st.ceilWidth, TUNNEL_HEIGHT);
-        
+        carveTunnelLine(t.from[0], t.from[1], t.to[0], t.to[1], ty, floorW, ceilW, TUNNEL_HEIGHT, jag);
+
         // А рельсы отправляем в отдельный массив для гладкой отрисовки
         if (t.rails) {
           diagonalRails.push({ x0: t.from[0], z0: t.from[1], x1: t.to[0], z1: t.to[1], yFloor: ty });
         }
       }
+
     }
 
     // --- Перекрёстки ---
@@ -853,6 +1260,27 @@
         z: o.at[1] + 0.5,
         strength: o.strength || 1600
       });
+    }
+
+    // --- Крепи, бетонные рамы и завалы в тупиках ---
+    // Строятся после вырезки всего мира: ширина берётся по фактической сетке.
+    for (var pj = 0; pj < cfg.tunnels.length; pj++) {
+      var ptn = cfg.tunnels[pj];
+      var pty = levelY[ptn.level];
+      if (pty === undefined) continue;
+      var pst = cfg.world.tunnelStyles[ptn.style || "main"] || { floorWidth: 2, ceilWidth: 2 };
+      var ptt = ptn.type || "concrete";
+      var pw = pst.floorWidth, pc = pst.ceilWidth;
+      if (ptt === "rect" || ptt === "rectWood" || ptt === "rock") pc = pw;
+      addTunnelProps(ptn, ptt, pty, pw, pc);
+    }
+
+    // --- Сырые стены из породы (туннели типа "rock") ---
+    for (var rk = 0; rk < cfg.tunnels.length; rk++) {
+      var rt = cfg.tunnels[rk];
+      if ((rt.type || "concrete") !== "rock") continue;
+      var rst = cfg.world.tunnelStyles[rt.style || "main"] || { floorWidth: 2.2 };
+      markRockWalls(rt, levelY[rt.level], rst.floorWidth);
     }
 
     // --- Явные таблички ---
@@ -948,21 +1376,24 @@
     var sp=[], sn=[], su=[], si=[], sc=[];
     var up=[], un=[], uu=[], ui=[], uc=[];
     var cp=[], cn=[], cc=[], ci=[];
+    var rp=[], rn=[], ru=[], ri=[], rc=[];   // «сырая» порода
     var crystalSeeds = [];
 
-    function pushFace(px, py, pz, face, posArr, norArr, uvArr, idxArr, colArr, shade, tr, tg, tb) {
+    function pushFace(px, py, pz, face, posArr, norArr, uvArr, idxArr, colArr, shade, tr, tg, tb, jit, tint) {
       var base = posArr.length/3;
+      var jj = (jit == null) ? JITTER : jit;
+      var tintR = tint ? tint[0] : 1, tintG = tint ? tint[1] : 1, tintB = tint ? tint[2] : 1;
       for (var k = 0; k < 4; k++) {
         var c = face.c[k];
         var cx = px+c[0], cy = py+c[1], cz = pz+c[2];
         posArr.push(
-          cx + (hash3(cx,cy,cz,11)-0.5)*2*JITTER,
-          cy + (hash3(cx,cy,cz,23)-0.5)*2*JITTER,
-          cz + (hash3(cx,cy,cz,37)-0.5)*2*JITTER
+          cx + (hash3(cx,cy,cz,11)-0.5)*2*jj,
+          cy + (hash3(cx,cy,cz,23)-0.5)*2*jj,
+          cz + (hash3(cx,cy,cz,37)-0.5)*2*jj
         );
         norArr.push(face.n[0], face.n[1], face.n[2]);
         uvArr.push(FACE_UV[k][0], FACE_UV[k][1]);
-        colArr.push(shade*1.02*tr, shade*tg, shade*0.93*tb);
+        colArr.push(shade*1.02*tr*tintR, shade*tg*tintG, shade*0.93*tb*tintB);
       }
       idxArr.push(base,base+1,base+2,base,base+2,base+3);
     }
@@ -979,7 +1410,13 @@
         if (face.n[1] === 1) { tr = 0.66; tg = 0.62; tb = 0.56; }
         else if (face.n[1] === -1) { tr = 0.86; tg = 0.86; tb = 0.86; }
         if (v === 1) {
-          pushFace(x,y,z,face,sp,sn,su,si,sc,shade,tr,tg,tb);
+          if (rockCells && rockCells[gIdx(x,y,z)]) {
+            // Порода: крупный джиттер вершин — стены выглядят рваными.
+            pushFace(x,y,z,face,rp,rn,ru,ri,rc, 0.42 + hash3(x,y,z,5)*0.5,
+                     tr, tg, tb, 0.11, ROCK_TINT);
+          } else {
+            pushFace(x,y,z,face,sp,sn,su,si,sc,shade,tr,tg,tb);
+          }
         } else {
           pushFace(x,y,z,face,up,un,uu,ui,uc, 0.5 + hash3(x,y,z,7)*0.45, tr, tg, tb);
           if (hash3(x,y,z,41+f) < 0.8) {
@@ -1022,10 +1459,16 @@
     if (stoneMesh) { scene.remove(stoneMesh); stoneMesh.geometry.dispose(); }
     if (uranMesh) { scene.remove(uranMesh); uranMesh.geometry.dispose(); }
     if (crystalMesh) { scene.remove(crystalMesh); crystalMesh.geometry.dispose(); }
+    if (rockMesh) { scene.remove(rockMesh); rockMesh.geometry.dispose(); rockMesh = null; }
 
     stoneMesh = new THREE.Mesh(makeGeo(sp,sn,su,sc,si), stoneMat); stoneMesh.frustumCulled = false; scene.add(stoneMesh);
     uranMesh = new THREE.Mesh(makeGeo(up,un,uu,uc,ui), uranMat); uranMesh.frustumCulled = false; scene.add(uranMesh);
     crystalMesh = new THREE.Mesh(makeGeo(cp,cn,null,cc,ci), crystalMat); crystalMesh.frustumCulled = false; scene.add(crystalMesh);
+    if (rp.length) {
+      rockMesh = new THREE.Mesh(makeGeo(rp,rn,ru,rc,ri), rockMat);
+      rockMesh.frustumCulled = false;
+      scene.add(rockMesh);
+    }
   }
 
   // Рисует повёрнутый 3D-брусок (используется для рельсов и шпал)
@@ -2054,6 +2497,7 @@
     buildWorld(cfg);
     buildGeometry();
     buildRailGeometry();
+    buildPropGeometry();
     buildLadderGeometry();
     buildDecor();
     buildOrePickups();

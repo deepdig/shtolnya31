@@ -92,11 +92,6 @@ window.DUNGEON_CONFIG = {
       "id": 1,
       "y": 52,
       "name": "Горизонт -12 м"
-    },
-    {
-      "id": 2,
-      "y": 40,
-      "name": "Горизонт -24 м"
     }
   ],
   "start": {
@@ -207,104 +202,6 @@ window.DUNGEON_CONFIG = {
       ]
     },
     {
-      "id": "L2_ew",
-      "level": 2,
-      "style": "main",
-      "rails": true,
-      "from": [
-        10,
-        89
-      ],
-      "to": [
-        86,
-        89
-      ]
-    },
-    {
-      "id": "L2_ns",
-      "level": 2,
-      "style": "main",
-      "rails": true,
-      "from": [
-        48,
-        51
-      ],
-      "to": [
-        48,
-        127
-      ]
-    },
-    {
-      "id": "L2_loopN",
-      "level": 2,
-      "style": "main",
-      "rails": true,
-      "from": [
-        24,
-        65
-      ],
-      "to": [
-        72,
-        65
-      ]
-    },
-    {
-      "id": "L2_loopS",
-      "level": 2,
-      "style": "main",
-      "rails": true,
-      "from": [
-        24,
-        113
-      ],
-      "to": [
-        72,
-        113
-      ]
-    },
-    {
-      "id": "L2_loopW",
-      "level": 2,
-      "style": "main",
-      "rails": true,
-      "from": [
-        24,
-        65
-      ],
-      "to": [
-        24,
-        111
-      ]
-    },
-    {
-      "id": "L2_loopE",
-      "level": 2,
-      "style": "main",
-      "rails": true,
-      "from": [
-        72,
-        65
-      ],
-      "to": [
-        72,
-        113
-      ]
-    },
-    {
-      "id": "L2_dead",
-      "level": 2,
-      "style": "branch",
-      "rails": false,
-      "from": [
-        24,
-        113
-      ],
-      "to": [
-        12,
-        113
-      ]
-    },
-    {
       "id": "t0",
       "level": 1,
       "style": "main",
@@ -330,7 +227,8 @@ window.DUNGEON_CONFIG = {
       "to": [
         61,
         8
-      ]
+      ],
+      "type": "trapezoidConcrete"
     },
     {
       "id": "t2",
@@ -344,7 +242,8 @@ window.DUNGEON_CONFIG = {
       "to": [
         92,
         117
-      ]
+      ],
+      "type": "rect"
     },
     {
       "id": "t3",
@@ -431,20 +330,6 @@ window.DUNGEON_CONFIG = {
       ]
     },
     {
-      "id": "t9",
-      "level": 0,
-      "style": "main",
-      "rails": false,
-      "from": [
-        80,
-        116
-      ],
-      "to": [
-        80,
-        100
-      ]
-    },
-    {
       "id": "t11",
       "level": 0,
       "style": "main",
@@ -456,6 +341,51 @@ window.DUNGEON_CONFIG = {
       "to": [
         76,
         124
+      ]
+    },
+    {
+      "id": "t12",
+      "level": 0,
+      "style": "branch",
+      "type": "rectWood",
+      "rails": true,
+      "from": [
+        80,
+        115
+      ],
+      "to": [
+        80,
+        100
+      ]
+    },
+    {
+      "id": "t14",
+      "level": 0,
+      "style": "branch",
+      "type": "rock",
+      "rails": false,
+      "from": [
+        59,
+        114
+      ],
+      "to": [
+        41,
+        114
+      ]
+    },
+    {
+      "id": "t15",
+      "level": 0,
+      "style": "branch",
+      "type": "rect",
+      "rails": false,
+      "from": [
+        69,
+        115
+      ],
+      "to": [
+        69,
+        101
       ]
     }
   ],
@@ -542,87 +472,6 @@ window.DUNGEON_CONFIG = {
       "style": "main"
     },
     {
-      "id": "L2_j_c",
-      "level": 2,
-      "at": [
-        48,
-        89
-      ],
-      "style": "main"
-    },
-    {
-      "id": "L2_j_nw",
-      "level": 2,
-      "at": [
-        24,
-        65
-      ],
-      "style": "main"
-    },
-    {
-      "id": "L2_j_ne",
-      "level": 2,
-      "at": [
-        72,
-        65
-      ],
-      "style": "main"
-    },
-    {
-      "id": "L2_j_sw",
-      "level": 2,
-      "at": [
-        24,
-        113
-      ],
-      "style": "main"
-    },
-    {
-      "id": "L2_j_se",
-      "level": 2,
-      "at": [
-        72,
-        113
-      ],
-      "style": "main"
-    },
-    {
-      "id": "L2_j_n",
-      "level": 2,
-      "at": [
-        48,
-        65
-      ],
-      "style": "main"
-    },
-    {
-      "id": "L2_j_s",
-      "level": 2,
-      "at": [
-        48,
-        113
-      ],
-      "style": "main"
-    },
-    {
-      "id": "L2_j_w",
-      "level": 2,
-      "at": [
-        24,
-        89
-      ],
-      "style": "main"
-    },
-    {
-      "id": "L2_j_e",
-      "level": 2,
-      "at": [
-        72,
-        89
-      ],
-      "style": "main"
-    },
-    {
       "id": "j1",
       "level": 0,
       "at": [
@@ -646,20 +495,6 @@ window.DUNGEON_CONFIG = {
       ],
       "height": 4,
       "name": "Электроподстанция"
-    },
-    {
-      "id": "L2_r0",
-      "level": 2,
-      "center": [
-        30,
-        92
-      ],
-      "size": [
-        6,
-        6
-      ],
-      "height": 4,
-      "name": "Диспетчерская"
     },
     {
       "id": "r0",
@@ -692,17 +527,6 @@ window.DUNGEON_CONFIG = {
   ],
   "shafts": [
     {
-      "id": "sh_L1_L2",
-      "fromLevel": 1,
-      "toLevel": 2,
-      "at": [
-        60,
-        89
-      ],
-      "withLadder": true,
-      "label": "Шахта 2 — лестница"
-    },
-    {
       "id": "sh0",
       "fromLevel": 0,
       "toLevel": 1,
@@ -712,17 +536,6 @@ window.DUNGEON_CONFIG = {
       ],
       "withLadder": true,
       "label": "Новая шахта"
-    },
-    {
-      "id": "sh1",
-      "fromLevel": 1,
-      "toLevel": 2,
-      "at": [
-        24,
-        89
-      ],
-      "withLadder": false,
-      "label": "Восстающий"
     }
   ],
   "oreSources": [
@@ -745,26 +558,6 @@ window.DUNGEON_CONFIG = {
       ],
       "radius": 1.5,
       "strength": 1550
-    },
-    {
-      "id": "o_L2a",
-      "level": 2,
-      "at": [
-        32,
-        94
-      ],
-      "radius": 1.5,
-      "strength": 1750
-    },
-    {
-      "id": "o_L2b",
-      "level": 2,
-      "at": [
-        72,
-        113
-      ],
-      "radius": 1.5,
-      "strength": 1600
     },
     {
       "id": "o0",
@@ -817,16 +610,6 @@ window.DUNGEON_CONFIG = {
       ],
       "yaw": 0,
       "ore": false
-    },
-    {
-      "id": "c_L2",
-      "level": 2,
-      "at": [
-        48.5,
-        101.5
-      ],
-      "yaw": 1.5708,
-      "ore": true
     },
     {
       "id": "c0",
@@ -912,10 +695,20 @@ window.DUNGEON_CONFIG = {
       "id": "c8",
       "level": 0,
       "at": [
-        80.5,
-        100.5
+        80,
+        100
       ],
       "yaw": 0,
+      "ore": false
+    },
+    {
+      "id": "c9",
+      "level": 0,
+      "at": [
+        44.5,
+        114.5
+      ],
+      "yaw": 1.6,
       "ore": false
     }
   ],
@@ -934,7 +727,7 @@ window.DUNGEON_CONFIG = {
         0
       ],
       "bgColor": "#2a2c25",
-      "borderColor": "#ffab1a",
+      "borderColor": "#ff471a",
       "textColor": "#ece8ce",
       "size": 1.5
     }

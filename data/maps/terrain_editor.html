@@ -322,7 +322,7 @@
         // перетаскиванием, слиянием дорог. Рельеф хранится ссылкой и копируется
         // только перед первой его правкой (copy-on-write): иначе каждый сдвиг
         // дороги тянул бы за собой копию карты высот на 1 МБ.
-        const HISTORY_LIMIT = 50;
+        const HISTORY_LIMIT = 10;
         let undoStack = [];
         let redoStack = [];
         let pendingHistory = null;
