@@ -875,6 +875,40 @@
     };
   }
 
+  // Кадр крепи/рамы не нужен там, где сечение выработки открыто: в чужом
+  // туннеле (перпендикулярное пересечение), на перекрёстке или в камере.
+  function propInCrossing(cx, cz, t, ux, uz) {
+    var c = WORLD_CFG;
+    if (!c) return false;
+    var i;
+    for (i = 0; i < c.tunnels.length; i++) {
+      var o = c.tunnels[i];
+      if (o === t || o.level !== t.level) continue;
+      var odx = o.to[0] - o.from[0], odz = o.to[1] - o.from[1];
+      var ol = Math.sqrt(odx * odx + odz * odz);
+      if (ol < 1e-6) continue;
+      // Почти параллельная выработка — не пересечение, а дубль коридора.
+      if (Math.abs((ux * odx + uz * odz) / ol) > 0.85) continue;
+      var os = c.world.tunnelStyles[o.style || "main"] || { floorWidth: 2 };
+      if (pointSegDist(cx, cz, o.from[0], o.from[1], o.to[0], o.to[1]) <=
+          os.floorWidth * 0.5 + 1.3) return true;
+    }
+    for (i = 0; i < c.junctions.length; i++) {
+      var ju = c.junctions[i];
+      if (ju.level !== t.level) continue;
+      var js = c.world.tunnelStyles[ju.style || "main"] || { floorWidth: 2 };
+      if (Math.sqrt(Math.pow(cx - ju.at[0], 2) + Math.pow(cz - ju.at[1], 2)) <=
+          Math.ceil(js.floorWidth * 0.5) + 1.3) return true;
+    }
+    for (i = 0; i < c.rooms.length; i++) {
+      var rm = c.rooms[i];
+      if (rm.level !== t.level) continue;
+      if (Math.abs(cx - rm.center[0]) <= rm.size[0] / 2 + 0.8 &&
+          Math.abs(cz - rm.center[1]) <= rm.size[1] / 2 + 0.8) return true;
+    }
+    return false;
+  }
+
   // Брусок с произвольной ориентацией: локальная X — вдоль ax, локальная Z — вдоль az.
   function pushBoxBasis(cx, cy, cz, sx, sy, sz, ax, az, posArr, norArr, colArr, idxArr, r, g, b) {
     var al = Math.sqrt(ax[0]*ax[0] + ax[1]*ax[1] + ax[2]*ax[2]) || 1;
@@ -976,6 +1010,7 @@
         var cxW = t.from[0] + ux * dW, czW = t.from[1] + uz * dW;
         var vW = hash3(Math.round(cxW * 4), i, Math.round(czW * 4), 11);
         var rr = 0.40 + vW * 0.13, gg = 0.28 + vW * 0.10, bb = 0.16 + vW * 0.07;
+        if (propInCrossing(cxW, czW, t, ux, uz)) continue;
         var spW = propSpan(cxW, czW, px, pz, ty, maxW);
         for (var rh = 1; rh < H; rh++) {
           var sph = propSpan(cxW, czW, px, pz, ty + rh, maxW);
@@ -1022,6 +1057,7 @@
         var g0 = 0.60 + hash3(Math.round(cxC * 4), j, Math.round(czC * 4), 23) * 0.17;
         var soot = hash3(Math.round(cxC * 4), j, Math.round(czC * 4), 29);
         var cr = g0 * (1 - soot * 0.30), cg = g0 * (0.99 - soot * 0.27), cb = g0 * (0.94 - soot * 0.24);
+        if (propInCrossing(cxC, czC, t, ux, uz)) continue;
         var spF = propSpan(cxC, czC, px, pz, ty, maxC);
         for (var rf = 1; rf < H - 1; rf++) {
           var spf = propSpan(cxC, czC, px, pz, ty + rf, maxC);
