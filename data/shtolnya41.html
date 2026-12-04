@@ -990,8 +990,32 @@
     return true;
   }
 
-  // Крепи/рамы/завалы вдоль выработки (по её типу).
-  function addTunnelProps(t, tt, ty, floorW, ceilW) {
+  // Форма сечения и крепь — независимые поля. Старые карты задавали их одной
+  // строкой type; таблица ниже разбирает старые значения ровно как раньше.
+  var LEGACY_TUNNEL_TYPES = {
+    concrete:          { shape: "trapezoid",   support: "none" },
+    rect:              { shape: "rect",        support: "none" },
+    rectWood:          { shape: "rect",        support: "wood" },
+    trapezoidConcrete: { shape: "trapezoid",   support: "concrete" },
+    rock:              { shape: "rock",        support: "none" },
+    stoneBlocks:       { shape: "stoneBlocks", support: "none" }
+  };
+
+  function tunnelShapeOf(t) {
+    var id = t.type || "concrete";
+    if (id === "trapezoid") return "trapezoid";
+    var lg = LEGACY_TUNNEL_TYPES[id];
+    return lg ? lg.shape : "trapezoid";
+  }
+  function tunnelSupportOf(t) {
+    if (t.support) return t.support;
+    var lg = LEGACY_TUNNEL_TYPES[t.type || "concrete"];
+    return lg ? lg.support : "none";
+  }
+
+  // Крепи/рамы/завалы вдоль выработки: крепь (wood/concrete) ставится на любую
+  // из четырёх форм, камни и завалы зависят только от формы.
+  function addTunnelProps(t, ty, floorW, ceilW) {
     var dx = t.to[0] - t.from[0], dz = t.to[1] - t.from[1];
     var len = Math.sqrt(dx * dx + dz * dz);
     if (len < 1.2) return;
@@ -999,12 +1023,19 @@
     var px = -uz, pz = ux;                 // поперёк
     var AX = [ux, 0, uz], AZ = [px, 0, pz];
     var H = TUNNEL_HEIGHT;
+    var shape = tunnelShapeOf(t);
+    var support = tunnelSupportOf(t);
+    var straight = (shape !== "trapezoid");            // стенки вертикальны
+    // У камней-блоков плиты выступают в выработку — крепь отодвигаем от стены.
+    var inset = (shape === "stoneBlocks") ? 0.22 : 0.04;
 
-    if (tt === "rectWood") {
+    if (support === "wood") {
       // Деревянные крепи: стойки по стенам, верхняки, продольные затяжки, раскосы.
       // Пролёт кадра — по фактическим воксельным стенам, от стенки до стенки.
       var stepW = 1.6;
       var maxW = Math.max(floorW * 0.5 + 2.4, 4);
+      var postHW = H - 0.28;                 // стойка на всю высоту у прямых форм
+      var postHT = H * 0.62;                 // стойка до наклонной части у трапеции
       for (var i = 0; i * stepW + 0.5 <= len - 0.4; i++) {
         var dW = 0.5 + i * stepW;
         var cxW = t.from[0] + ux * dW, czW = t.from[1] + uz * dW;
@@ -1017,18 +1048,40 @@
           if (sph.l > spW.l) spW.l = sph.l;
           if (sph.r > spW.r) spW.r = sph.r;
         }
-        var uL = -spW.l + 0.04, uR = spW.r - 0.04;   // 0.04 — внахлёст к стене
+        var uL = -spW.l + inset, uR = spW.r - inset;   // внахлёст к стене
         var uM = (uL + uR) / 2, spanW = uR - uL;
         var bxW = cxW + px * uM, bzW = czW + pz * uM;
-        for (var sd = -1; sd <= 1; sd += 2) {
-          addPropBox(bxW + px * (spanW / 2 - 0.09) * sd, ty + (H - 0.28) / 2,
-                     bzW + pz * (spanW / 2 - 0.09) * sd,
-                     0.18, H - 0.28, 0.18, AX, AZ, rr, gg, bb);
+        // Верхний пролёт: у трапеции он уже, верхняк и затяжки идут по нему.
+        var spT = straight ? spW : propSpan(cxW, czW, px, pz, ty + H - 1, maxW);
+        var uLt = -spT.l + inset, uRt = spT.r - inset;
+        var uMt = (uLt + uRt) / 2, spanT = uRt - uLt;
+        var bxT = cxW + px * uMt, bzT = czW + pz * uMt;
+        if (straight) {
+          for (var sd = -1; sd <= 1; sd += 2) {
+            addPropBox(bxW + px * (spanW / 2 - 0.09) * sd, ty + postHW / 2,
+                       bzW + pz * (spanW / 2 - 0.09) * sd,
+                       0.18, postHW, 0.18, AX, AZ, rr, gg, bb);
+          }
+        } else {
+          var riseW = (H - 0.27) - postHT;
+          for (var sd2 = -1; sd2 <= 1; sd2 += 2) {
+            var uPost = (spanW / 2 - 0.09) * sd2;
+            addPropBox(bxW + px * uPost, ty + postHT / 2, bzW + pz * uPost,
+                       0.18, postHT, 0.18, AX, AZ, rr, gg, bb);
+            // Наклонная верхняя стойка: от головы стойки к краю верхнего пролёта.
+            var uTop = (sd2 < 0 ? uLt : uRt) - uM;
+            var runW = uTop - uPost;
+            var slantW = Math.sqrt(runW * runW + riseW * riseW) + 0.1;
+            addPropBox(cxW + px * (uM + (uPost + uTop) / 2), ty + postHT + riseW / 2,
+                       czW + pz * (uM + (uPost + uTop) / 2),
+                       slantW, 0.17, 0.18, [px * runW, riseW, pz * runW], AZ,
+                       rr * 0.94, gg * 0.94, bb * 0.94);
+          }
         }
-        addPropBox(bxW, ty + H - 0.16, bzW, 0.22, 0.22, spanW + 0.12, AX, AZ,
+        addPropBox(bxT, ty + H - 0.16, bzT, 0.22, 0.22, spanT + 0.12, AX, AZ,
                    rr * 0.92, gg * 0.92, bb * 0.92);
         if (i % 3 === 1) {
-          addPropBox(bxW, ty + H - 0.36, bzW, stepW + 0.12, 0.09, 0.20, AX, AZ,
+          addPropBox(bxT, ty + H - 0.36, bzT, stepW + 0.12, 0.09, 0.20, AX, AZ,
                      rr * 0.84, gg * 0.84, bb * 0.84);
         }
         if (i % 2 === 0) {
@@ -1040,11 +1093,10 @@
                      rr * 0.8, gg * 0.8, bb * 0.8);
         }
       }
-      return;
     }
 
-    if (tt === "trapezoidConcrete") {
-      // Бетонные рамы: стойки, наклонные плечи и потолочная балка (как на фото).
+    if (support === "concrete") {
+      // Бетонные рамы: стойки, наклонные плечи (у трапеции) и потолочная балка.
       // Рама тянется по фактическим стенам: стойки — по нижним рядам сечения,
       // балка — по верхнему (верхний ряд вырезки уже, поэтому он мерится отдельно).
       var stepC = 2.1;
@@ -1064,36 +1116,38 @@
           if (spf.l > spF.l) spF.l = spf.l;
           if (spf.r > spF.r) spF.r = spf.r;
         }
-        var spT = propSpan(cxC, czC, px, pz, ty + H - 1, maxC);
-        var uLf = -spF.l + 0.04, uRf = spF.r - 0.04;
-        var uLt = -spT.l + 0.04, uRt = spT.r - 0.04;
-        for (var sd2 = -1; sd2 <= 1; sd2 += 2) {
-          var uPost = (sd2 < 0) ? (uLf + 0.13) : (uRf - 0.13);
-          addPropBox(cxC + px * uPost, ty + postH / 2, czC + pz * uPost,
-                     0.26, postH, 0.26, AX, AZ, cr, cg, cb);
-          // Плечо: низ у стойки (снаружи), верх у торца балки (внутри) — трапеция.
-          var uTop = (sd2 < 0) ? uLt : uRt;
-          var run = uTop - uPost;
-          var shLen = Math.sqrt(run * run + riseC * riseC) + 0.12;
-          addPropBox(cxC + px * ((uPost + uTop) / 2), ty + postH + riseC / 2,
-                     czC + pz * ((uPost + uTop) / 2),
-                     shLen, 0.24, 0.30, [px * run, riseC, pz * run], AX,
-                     cr * 0.93, cg * 0.93, cb * 0.93);
+        var spT2 = propSpan(cxC, czC, px, pz, ty + H - 1, maxC);
+        var uLf = -spF.l + inset, uRf = spF.r - inset;
+        var uLt2 = -spT2.l + inset, uRt2 = spT2.r - inset;
+        // У прямых форм плеча нет — стойка идёт до самой балки.
+        var postYC = straight ? (H - 0.31) : postH;
+        for (var sd3 = -1; sd3 <= 1; sd3 += 2) {
+          var uPostC = (sd3 < 0) ? (uLf + 0.13) : (uRf - 0.13);
+          addPropBox(cxC + px * uPostC, ty + postYC / 2, czC + pz * uPostC,
+                     0.26, postYC, 0.26, AX, AZ, cr, cg, cb);
+          if (!straight) {
+            // Плечо: низ у стойки (снаружи), верх у торца балки (внутри) — трапеция.
+            var uTopC = (sd3 < 0) ? uLt2 : uRt2;
+            var runC = uTopC - uPostC;
+            var shLen = Math.sqrt(runC * runC + riseC * riseC) + 0.12;
+            addPropBox(cxC + px * ((uPostC + uTopC) / 2), ty + postH + riseC / 2,
+                       czC + pz * ((uPostC + uTopC) / 2),
+                       shLen, 0.24, 0.30, [px * runC, riseC, pz * runC], AX,
+                       cr * 0.93, cg * 0.93, cb * 0.93);
+          }
         }
-        addPropBox(cxC + px * ((uLt + uRt) / 2), ty + H - 0.17,
-                   czC + pz * ((uLt + uRt) / 2),
-                   0.34, 0.28, (uRt - uLt) + 0.12, AX, AZ, cr, cg, cb);
+        addPropBox(cxC + px * ((uLt2 + uRt2) / 2), ty + H - 0.17,
+                   czC + pz * ((uLt2 + uRt2) / 2),
+                   0.34, 0.28, (uRt2 - uLt2) + 0.12, AX, AZ, cr, cg, cb);
       }
-      return;
     }
 
-    if (tt === "stoneBlocks") {
+    if (shape === "stoneBlocks") {
       // Вся выработка выложена камнями-блоками (как завал, но по всей длине).
       addStoneBlocks(t, ty, floorW);
-      return;
     }
 
-    if (tt === "rock") {
+    if (shape === "rock") {
       // Завал в тупике: куча камней в сечении выработки.
       if (tunnelEndIsDead(t, t.from[0], t.from[1], t.level)) {
         addRockPile(t.from[0], t.from[1], ty, ux, uz, px, pz, floorW);
@@ -1346,12 +1400,11 @@
       var ty = levelY[t.level];
       var st = cfg.world.tunnelStyles[t.style || "main"];
       // Тип необязателен: старые карты без "type" строятся как раньше.
-      var tt = t.type || "concrete";
+      var tt = tunnelShapeOf(t);
       var floorW = st.floorWidth, ceilW = st.ceilWidth;
 
       // Прямоугольное сечение: стены вертикальны, потолок плоский.
-      if (tt === "rect" || tt === "rectWood" || tt === "rock" ||
-          tt === "stoneBlocks") ceilW = floorW;
+      if (tt !== "trapezoid") ceilW = floorW;
 
       // Порода: неровные стены — ширина гуляет по длине выработки.
       var jag = (tt === "rock") ? 0.45 : 0;
@@ -1447,17 +1500,15 @@
       var pty = levelY[ptn.level];
       if (pty === undefined) continue;
       var pst = cfg.world.tunnelStyles[ptn.style || "main"] || { floorWidth: 2, ceilWidth: 2 };
-      var ptt = ptn.type || "concrete";
       var pw = pst.floorWidth, pc = pst.ceilWidth;
-      if (ptt === "rect" || ptt === "rectWood" || ptt === "rock" ||
-          ptt === "stoneBlocks") pc = pw;
-      addTunnelProps(ptn, ptt, pty, pw, pc);
+      if (tunnelShapeOf(ptn) !== "trapezoid") pc = pw;
+      addTunnelProps(ptn, pty, pw, pc);
     }
 
     // --- Сырые стены из породы (туннели типа "rock") ---
     for (var rk = 0; rk < cfg.tunnels.length; rk++) {
       var rt = cfg.tunnels[rk];
-      var rtt = rt.type || "concrete";
+      var rtt = tunnelShapeOf(rt);
       if (rtt !== "rock" && rtt !== "stoneBlocks") continue;
       var rst = cfg.world.tunnelStyles[rt.style || "main"] || { floorWidth: 2.2 };
       markRockWalls(rt, levelY[rt.level], rst.floorWidth);

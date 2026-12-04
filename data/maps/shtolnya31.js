@@ -376,8 +376,8 @@ window.DUNGEON_CONFIG = {
     {
       "id": "t15",
       "level": 0,
-      "style": "branch",
-      "type": "rect",
+      "style": "main",
+      "type": "trapezoid",
       "rails": false,
       "from": [
         69,
@@ -386,7 +386,8 @@ window.DUNGEON_CONFIG = {
       "to": [
         69,
         101
-      ]
+      ],
+      "support": "concrete"
     },
     {
       "id": "t16",

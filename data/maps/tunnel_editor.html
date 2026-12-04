@@ -203,40 +203,79 @@
   // ============================================================
   // Поле "type" у туннеля необязательное: если его нет, движок и редактор
   // считают туннель старым — "concrete" (трапеция в сечении, бетон).
+  // Форма сечения и крепь — независимые поля. Старые карты задавали их одной
+  // строкой type, поэтому ниже есть таблица совместимости.
   var TUNNEL_TYPES = [
-    { id: 'concrete', n: 1, label: 'Как есть (трапеция, бетон)',
-      hint: 'текущее строение выработки' },
-    { id: 'rect', n: 2, label: 'Прямоугольный в сечении',
+    { id: 'rect', n: 1, label: 'Прямой',
       hint: 'вертикальные стены, плоский потолок' },
-    { id: 'rectWood', n: 3, label: 'Прямоугольный с деревянными крепями',
-      hint: 'стойки и верхняки из бруса' },
-    { id: 'trapezoidConcrete', n: 4, label: 'Трапеция с бетонными крепями',
-      hint: 'рамы с плечиками, как на фото' },
-    { id: 'rock', n: 5, label: 'Неровная порода',
+    { id: 'trapezoid', n: 2, label: 'Трапецевидный',
+      hint: 'наклонные плечи, как на фото' },
+    { id: 'rock', n: 3, label: 'Неровная порода',
       hint: 'рваные стены, завал в тупике' },
-    { id: 'stoneBlocks', n: 6, label: 'Камни-блоки',
+    { id: 'stoneBlocks', n: 4, label: 'Камни-блоки',
       hint: 'стены, потолок и пол из выступающих блоков' }
+  ];
+  var SUPPORT_TYPES = [
+    { id: 'none', label: 'Без крепи', hint: 'голая выработка' },
+    { id: 'wood', label: 'Деревянные крепи', hint: 'стойки, верхняки и затяжки, шаг 1.6 м' },
+    { id: 'concrete', label: 'Бетонные рамы', hint: 'стойки, плечи и балка, шаг 2.1 м' }
   ];
   var TUNNEL_TYPE_BY_ID = {};
   TUNNEL_TYPES.forEach(function (tt) { TUNNEL_TYPE_BY_ID[tt.id] = tt; });
+  var SUPPORT_BY_ID = {};
+  SUPPORT_TYPES.forEach(function (sp) { SUPPORT_BY_ID[sp.id] = sp; });
+
+  // Старое значение type сразу задавало и форму, и крепь.
+  var LEGACY_TUNNEL_TYPES = {
+    concrete:          { shape: 'trapezoid',   support: 'none' },
+    rect:              { shape: 'rect',        support: 'none' },
+    rectWood:          { shape: 'rect',        support: 'wood' },
+    trapezoidConcrete: { shape: 'trapezoid',   support: 'concrete' },
+    rock:              { shape: 'rock',        support: 'none' },
+    stoneBlocks:       { shape: 'stoneBlocks', support: 'none' }
+  };
+  function tunnelShapeOf(t) {
+    var id = (t && t.type) || 'concrete';
+    if (id === 'trapezoid') return 'trapezoid';
+    var lg = LEGACY_TUNNEL_TYPES[id];
+    return lg ? lg.shape : 'trapezoid';
+  }
+  function tunnelSupportOf(t) {
+    if (t && t.support) return t.support;
+    var lg = LEGACY_TUNNEL_TYPES[(t && t.type) || 'concrete'];
+    return lg ? lg.support : 'none';
+  }
 
   var TUNNEL_COLORS = {
-    concrete: 'rgba(90,140,90,0.62)',
     rect: 'rgba(105,140,180,0.62)',
-    rectWood: 'rgba(185,140,80,0.62)',
-    trapezoidConcrete: 'rgba(170,175,180,0.62)',
+    trapezoid: 'rgba(90,140,90,0.62)',
     rock: 'rgba(145,112,82,0.68)',
     stoneBlocks: 'rgba(150,124,96,0.68)'
   };
+  var SUPPORT_COLORS = {
+    wood: 'rgba(240,205,140,0.85)',
+    concrete: 'rgba(230,232,236,0.8)'
+  };
 
   function tunnelTypeInfo(id) {
-    return TUNNEL_TYPE_BY_ID[id] || TUNNEL_TYPE_BY_ID.concrete;
+    return TUNNEL_TYPE_BY_ID[id] || TUNNEL_TYPE_BY_ID.rect;
   }
   function tunnelTypeOptions() {
     return TUNNEL_TYPES.map(function (tt) {
       return { value: tt.id, label: tt.n + '. ' + tt.label };
     });
   }
+  function supportOptions() {
+    return SUPPORT_TYPES.map(function (sp) { return { value: sp.id, label: sp.label }; });
+  }
+
+  // Миграция в памяти: у туннелей появляются явные форма и крепь. Файл карты
+  // не переписывается, новая схема уйдёт в него при сохранении из редактора.
+  (cfg.tunnels || []).forEach(function (t) {
+    if (t.support === undefined) t.support = tunnelSupportOf(t);
+    t.type = tunnelShapeOf(t);
+  });
+
   // Детерминированный псевдослучайный 0..1 — чтобы карта не «дрожала» при перерисовке.
   function hash01(a, b, s) {
     var n = Math.imul(a | 0, 374761393) ^ Math.imul(b | 0, 668265263) ^ Math.imul(s | 0, 2246822519);
@@ -297,7 +336,8 @@
   // ============================================================
   var currentLevelId = cfg.levels[0].id;
   var tool = 'select';
-  var newTunnelType = 'concrete';
+  var newTunnelType = 'trapezoid';
+  var newTunnelSupport = 'none';
   var selected = null;
   var view = { scale: 6, ox: 0, oy: 0 };
   var drag = null;
@@ -460,22 +500,23 @@
       var b = worldToScreen(t.to[0], t.to[1]);
       var st = cfg.world.tunnelStyles[t.style || 'main'] || cfg.world.tunnelStyles.main;
       var wpx = Math.max(3, st.floorWidth * view.scale);
-      var tt = t.type || 'concrete';
+      var shape = tunnelShapeOf(t);
+      var supportKind = tunnelSupportOf(t);
       var dxs = b.x - a.x, dys = b.y - a.y;
       var slen = Math.sqrt(dxs * dxs + dys * dys) || 1;
       var nrmX = -dys / slen, nrmY = dxs / slen;   // нормаль в экранных координатах
       var halfPx = wpx / 2;
 
-      ctx.strokeStyle = TUNNEL_COLORS[tt] || TUNNEL_COLORS.concrete;
+      ctx.strokeStyle = TUNNEL_COLORS[shape] || TUNNEL_COLORS.trapezoid;
       ctx.lineWidth = wpx; ctx.lineCap = 'round';
       ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
       ctx.lineCap = 'butt';
 
       // Крепи: поперечные штрихи с шагом, как в игре.
-      if (tt === 'rectWood' || tt === 'trapezoidConcrete') {
-        var stepPx = (tt === 'rectWood' ? 1.6 : 2.1) * view.scale;
+      if (supportKind !== 'none') {
+        var stepPx = (supportKind === 'wood' ? 1.6 : 2.1) * view.scale;
         if (stepPx > 5) {
-          ctx.strokeStyle = tt === 'rectWood' ? 'rgba(240,205,140,0.85)' : 'rgba(230,232,236,0.8)';
+          ctx.strokeStyle = SUPPORT_COLORS[supportKind] || SUPPORT_COLORS.wood;
           ctx.lineWidth = 1.6;
           for (var sd = stepPx * 0.6; sd < slen - 1; sd += stepPx) {
             var mxp = a.x + dxs * (sd / slen), myp = a.y + dys * (sd / slen);
@@ -488,7 +529,7 @@
       }
 
       // Порода: рваные края и завал на глухом конце.
-      if (tt === 'rock') {
+      if (shape === 'rock') {
         ctx.strokeStyle = 'rgba(120,96,74,0.9)';
         ctx.lineWidth = 1.2;
         for (var side = -1; side <= 1; side += 2) {
@@ -515,7 +556,7 @@
       }
 
       // Камни-блоки: частая штриховка вдоль обеих кромок.
-      if (tt === 'stoneBlocks') {
+      if (shape === 'stoneBlocks') {
         var blockStep = 0.62 * view.scale;
         if (blockStep > 4) {
           ctx.strokeStyle = 'rgba(196,166,132,0.85)';
@@ -541,7 +582,7 @@
       }
 
       // Бейдж с номером типа — чтобы типы читались на карте.
-      if (tt !== 'concrete' && view.scale > 3) {
+      if (!(shape === 'trapezoid' && supportKind === 'none') && view.scale > 3) {
         var bx = (a.x + b.x) / 2, by = (a.y + b.y) / 2;
         ctx.fillStyle = 'rgba(10,12,10,0.78)';
         ctx.fillRect(bx - 6, by - 6, 12, 12);
@@ -551,7 +592,7 @@
         ctx.fillStyle = '#d8e8d8';
         ctx.font = 'bold 9px sans-serif';
         ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-        ctx.fillText(String(tunnelTypeInfo(tt).n), bx, by);
+        ctx.fillText(String(tunnelTypeInfo(shape).n), bx, by);
         ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
       }
 
@@ -767,7 +808,7 @@
     if (pendingTunnel && tool === 'tunnel') {
       var a3 = worldToScreen(pendingTunnel.from[0], pendingTunnel.from[1]);
       var b3 = worldToScreen(pendingTunnel.to[0], pendingTunnel.to[1]);
-      ctx.strokeStyle = TUNNEL_COLORS[newTunnelType] || TUNNEL_COLORS.concrete;
+      ctx.strokeStyle = TUNNEL_COLORS[newTunnelType] || TUNNEL_COLORS.trapezoid;
       ctx.lineWidth = 3;
       ctx.setLineDash([6, 4]);
       ctx.beginPath(); ctx.moveTo(a3.x, a3.y); ctx.lineTo(b3.x, b3.y); ctx.stroke();
@@ -905,7 +946,8 @@
         if (from[0] !== to[0] || from[1] !== to[1]) {
           var newT = {
             id: nextId('t'), level: currentLevelId, style: 'main',
-            type: newTunnelType, rails: true, from: from, to: to
+            type: newTunnelType, support: newTunnelSupport,
+            rails: true, from: from, to: to
           };
           cfg.tunnels.push(newT);
           selected = { type: 'tunnel', obj: newT, arrayName: 'tunnels' };
@@ -1120,11 +1162,11 @@
     bindWorldInputs();
     bindObjectInputs(obj);
 
-    // Смена типа туннеля меняет и текст-подсказку — перерисовываем панель.
-    var typeSel = propsEl.querySelector('select[data-key="type"]');
-    if (typeSel) {
-      typeSel.addEventListener('change', function () { renderProps(); redraw(); });
-    }
+    // Смена формы или крепи меняет подсказку — перерисовываем панель.
+    ['type', 'support'].forEach(function (key) {
+      var sel = propsEl.querySelector('select[data-key="' + key + '"]');
+      if (sel) sel.addEventListener('change', function () { renderProps(); redraw(); });
+    });
 
     var delBtn = propsEl.querySelector('#btnDelSel');
     if (delBtn) {
@@ -1665,7 +1707,7 @@
     if (!el) return;
     el.style.display = (tool === 'tunnel') ? 'flex' : 'none';
     if (el.getAttribute('data-built') !== '1') {
-      var h = '<div class="section">Тип туннеля</div>';
+      var h = '<div class="section">Форма сечения</div>';
       TUNNEL_TYPES.forEach(function (tt) {
         h += '<label class="typeOpt">' +
              '<input type="radio" name="tunnelType" value="' + esc(tt.id) + '"' +
@@ -1673,18 +1715,37 @@
              '<span class="num">' + tt.n + '</span>' + esc(tt.label) +
              '<span class="typeHint">' + esc(tt.hint) + '</span></label>';
       });
+      h += '<div class="section" style="margin-top:8px;">Крепь</div>';
+      SUPPORT_TYPES.forEach(function (sp) {
+        h += '<label class="typeOpt">' +
+             '<input type="radio" name="tunnelSupport" value="' + esc(sp.id) + '"' +
+             (sp.id === newTunnelSupport ? ' checked' : '') + '>' +
+             esc(sp.label) +
+             '<span class="typeHint">' + esc(sp.hint) + '</span></label>';
+      });
       el.innerHTML = h;
       el.setAttribute('data-built', '1');
       el.querySelectorAll('input[name="tunnelType"]').forEach(function (r) {
         r.addEventListener('change', function () {
           newTunnelType = r.value;
-          setStatus('Тип нового туннеля: ' + tunnelTypeInfo(newTunnelType).label);
+          setStatus('Форма нового туннеля: ' + tunnelTypeInfo(newTunnelType).label);
+          redraw();
+        });
+      });
+      el.querySelectorAll('input[name="tunnelSupport"]').forEach(function (r) {
+        r.addEventListener('change', function () {
+          newTunnelSupport = r.value;
+          setStatus('Крепь нового туннеля: ' +
+                    (SUPPORT_BY_ID[newTunnelSupport] || SUPPORT_TYPES[0]).label);
           redraw();
         });
       });
     }
     el.querySelectorAll('input[name="tunnelType"]').forEach(function (r) {
       r.checked = (r.value === newTunnelType);
+    });
+    el.querySelectorAll('input[name="tunnelSupport"]').forEach(function (r) {
+      r.checked = (r.value === newTunnelSupport);
     });
   }
 
@@ -1694,11 +1755,13 @@
       h += fieldText('ID', 'id', obj.id);
       h += fieldSelect('Уровень', 'level', obj.level, levelOptions(), 'int');
       h += fieldSelect('Стиль', 'style', obj.style || 'main', styleOptions());
-      h += fieldSelect('Тип туннеля', 'type', obj.type || 'concrete', tunnelTypeOptions());
+      h += fieldSelect('Форма сечения', 'type', tunnelShapeOf(obj), tunnelTypeOptions());
+      h += fieldSelect('Крепь', 'support', tunnelSupportOf(obj), supportOptions());
       h += '<p class="hint" style="margin-top:2px;">' +
-           esc(tunnelTypeInfo(obj.type || 'concrete').n + '. ' +
-               tunnelTypeInfo(obj.type || 'concrete').label) + ' — ' +
-           esc(tunnelTypeInfo(obj.type || 'concrete').hint) + '</p>';
+           esc(tunnelTypeInfo(tunnelShapeOf(obj)).n + '. ' +
+               tunnelTypeInfo(tunnelShapeOf(obj)).label) + ' — ' +
+           esc(tunnelTypeInfo(tunnelShapeOf(obj)).hint) + '; ' +
+           esc((SUPPORT_BY_ID[tunnelSupportOf(obj)] || SUPPORT_TYPES[0]).label) + '.</p>';
       h += fieldCheckbox('Рельсы', 'rails', obj.rails);
       h += fieldVec2('От (x, z)', 'from', obj.from, true);
       h += fieldVec2('До (x, z)', 'to', obj.to, true);
