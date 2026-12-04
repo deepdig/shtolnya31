@@ -224,6 +224,13 @@
   TUNNEL_TYPES.forEach(function (tt) { TUNNEL_TYPE_BY_ID[tt.id] = tt; });
   var SUPPORT_BY_ID = {};
   SUPPORT_TYPES.forEach(function (sp) { SUPPORT_BY_ID[sp.id] = sp; });
+  // Верхние углы крепи: стойка до балки или наклонные плечи.
+  var FRAME_TYPES = [
+    { id: 'straight', label: 'Прямые углы', hint: 'стойки до верхняка, без плеч' },
+    { id: 'bevel', label: 'Скошенные углы', hint: 'наклонные плечи, как у трапеции' }
+  ];
+  var FRAME_BY_ID = {};
+  FRAME_TYPES.forEach(function (fr) { FRAME_BY_ID[fr.id] = fr; });
 
   // Старое значение type сразу задавало и форму, и крепь.
   var LEGACY_TUNNEL_TYPES = {
@@ -244,6 +251,11 @@
     if (t && t.support) return t.support;
     var lg = LEGACY_TUNNEL_TYPES[(t && t.type) || 'concrete'];
     return lg ? lg.support : 'none';
+  }
+  // Старые карты получали углы крепи от формы сечения.
+  function tunnelFrameOf(t) {
+    if (t && (t.frame === 'straight' || t.frame === 'bevel')) return t.frame;
+    return tunnelShapeOf(t) === 'trapezoid' ? 'bevel' : 'straight';
   }
 
   var TUNNEL_COLORS = {
@@ -268,11 +280,15 @@
   function supportOptions() {
     return SUPPORT_TYPES.map(function (sp) { return { value: sp.id, label: sp.label }; });
   }
+  function frameOptions() {
+    return FRAME_TYPES.map(function (fr) { return { value: fr.id, label: fr.label }; });
+  }
 
   // Миграция в памяти: у туннелей появляются явные форма и крепь. Файл карты
   // не переписывается, новая схема уйдёт в него при сохранении из редактора.
   (cfg.tunnels || []).forEach(function (t) {
     if (t.support === undefined) t.support = tunnelSupportOf(t);
+    if (t.frame === undefined) t.frame = tunnelFrameOf(t);
     t.type = tunnelShapeOf(t);
   });
 
@@ -338,6 +354,8 @@
   var tool = 'select';
   var newTunnelType = 'trapezoid';
   var newTunnelSupport = 'none';
+  // По умолчанию углы соответствуют форме: у трапеции — скошенные.
+  var newTunnelFrame = 'bevel';
   var selected = null;
   var view = { scale: 6, ox: 0, oy: 0 };
   var drag = null;
@@ -946,7 +964,7 @@
         if (from[0] !== to[0] || from[1] !== to[1]) {
           var newT = {
             id: nextId('t'), level: currentLevelId, style: 'main',
-            type: newTunnelType, support: newTunnelSupport,
+            type: newTunnelType, support: newTunnelSupport, frame: newTunnelFrame,
             rails: true, from: from, to: to
           };
           cfg.tunnels.push(newT);
@@ -1723,12 +1741,26 @@
              esc(sp.label) +
              '<span class="typeHint">' + esc(sp.hint) + '</span></label>';
       });
+      h += '<div class="section" style="margin-top:8px;">Верхние углы крепи</div>';
+      FRAME_TYPES.forEach(function (fr) {
+        h += '<label class="typeOpt">' +
+             '<input type="radio" name="tunnelFrame" value="' + esc(fr.id) + '"' +
+             (fr.id === newTunnelFrame ? ' checked' : '') + '>' +
+             esc(fr.label) +
+             '<span class="typeHint">' + esc(fr.hint) + '</span></label>';
+      });
       el.innerHTML = h;
       el.setAttribute('data-built', '1');
       el.querySelectorAll('input[name="tunnelType"]').forEach(function (r) {
         r.addEventListener('change', function () {
           newTunnelType = r.value;
-          setStatus('Форма нового туннеля: ' + tunnelTypeInfo(newTunnelType).label);
+          // Углы по умолчанию повторяют форму нового туннеля.
+          newTunnelFrame = (newTunnelType === 'trapezoid') ? 'bevel' : 'straight';
+          el.querySelectorAll('input[name="tunnelFrame"]').forEach(function (rr) {
+            rr.checked = (rr.value === newTunnelFrame);
+          });
+          setStatus('Форма нового туннеля: ' + tunnelTypeInfo(newTunnelType).label +
+                    ', ' + (FRAME_BY_ID[newTunnelFrame] || FRAME_TYPES[0]).label.toLowerCase());
           redraw();
         });
       });
@@ -1740,12 +1772,23 @@
           redraw();
         });
       });
+      el.querySelectorAll('input[name="tunnelFrame"]').forEach(function (r) {
+        r.addEventListener('change', function () {
+          newTunnelFrame = r.value;
+          setStatus('Углы крепи нового туннеля: ' +
+                    (FRAME_BY_ID[newTunnelFrame] || FRAME_TYPES[0]).label);
+          redraw();
+        });
+      });
     }
     el.querySelectorAll('input[name="tunnelType"]').forEach(function (r) {
       r.checked = (r.value === newTunnelType);
     });
     el.querySelectorAll('input[name="tunnelSupport"]').forEach(function (r) {
       r.checked = (r.value === newTunnelSupport);
+    });
+    el.querySelectorAll('input[name="tunnelFrame"]').forEach(function (r) {
+      r.checked = (r.value === newTunnelFrame);
     });
   }
 
@@ -1757,11 +1800,13 @@
       h += fieldSelect('Стиль', 'style', obj.style || 'main', styleOptions());
       h += fieldSelect('Форма сечения', 'type', tunnelShapeOf(obj), tunnelTypeOptions());
       h += fieldSelect('Крепь', 'support', tunnelSupportOf(obj), supportOptions());
+      h += fieldSelect('Углы крепи', 'frame', tunnelFrameOf(obj), frameOptions());
       h += '<p class="hint" style="margin-top:2px;">' +
            esc(tunnelTypeInfo(tunnelShapeOf(obj)).n + '. ' +
                tunnelTypeInfo(tunnelShapeOf(obj)).label) + ' — ' +
            esc(tunnelTypeInfo(tunnelShapeOf(obj)).hint) + '; ' +
-           esc((SUPPORT_BY_ID[tunnelSupportOf(obj)] || SUPPORT_TYPES[0]).label) + '.</p>';
+           esc((SUPPORT_BY_ID[tunnelSupportOf(obj)] || SUPPORT_TYPES[0]).label) + ', ' +
+           esc((FRAME_BY_ID[tunnelFrameOf(obj)] || FRAME_TYPES[0]).label).toLowerCase() + '.</p>';
       h += fieldCheckbox('Рельсы', 'rails', obj.rails);
       h += fieldVec2('От (x, z)', 'from', obj.from, true);
       h += fieldVec2('До (x, z)', 'to', obj.to, true);

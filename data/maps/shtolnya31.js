@@ -228,7 +228,9 @@ window.DUNGEON_CONFIG = {
         61,
         8
       ],
-      "type": "trapezoidConcrete"
+      "type": "stoneBlocks",
+      "support": "concrete",
+      "frame": "bevel"
     },
     {
       "id": "t2",

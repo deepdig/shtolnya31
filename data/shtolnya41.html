@@ -1012,6 +1012,12 @@
     var lg = LEGACY_TUNNEL_TYPES[t.type || "concrete"];
     return lg ? lg.support : "none";
   }
+  // Верхние углы крепи: прямые (стойка до балки) или скошенные (плечи).
+  // Поле необязательное: старые карты получали углы от формы сечения.
+  function tunnelFrameOf(t) {
+    if (t.frame === "straight" || t.frame === "bevel") return t.frame;
+    return tunnelShapeOf(t) === "trapezoid" ? "bevel" : "straight";
+  }
 
   // Крепи/рамы/завалы вдоль выработки: крепь (wood/concrete) ставится на любую
   // из четырёх форм, камни и завалы зависят только от формы.
@@ -1025,6 +1031,7 @@
     var H = TUNNEL_HEIGHT;
     var shape = tunnelShapeOf(t);
     var support = tunnelSupportOf(t);
+    var bevel = (tunnelFrameOf(t) === "bevel");        // скошенные верхние углы
     var straight = (shape !== "trapezoid");            // стенки вертикальны
     // У камней-блоков плиты выступают в выработку — крепь отодвигаем от стены.
     var inset = (shape === "stoneBlocks") ? 0.22 : 0.04;
@@ -1036,6 +1043,10 @@
       var maxW = Math.max(floorW * 0.5 + 2.4, 4);
       var postHW = H - 0.28;                 // стойка на всю высоту у прямых форм
       var postHT = H * 0.62;                 // стойка до наклонной части у трапеции
+      // Верхняк: у скошенных углов — под потолком, у прямых — на голове стоек.
+      var beamRowW = (!bevel && !straight) ? Math.round(postHT) : H - 1;
+      var beamYW = (!bevel && !straight) ? (ty + postHT + 0.11) : (ty + H - 0.16);
+      var tieYW = (!bevel && !straight) ? (ty + postHT - 0.09) : (ty + H - 0.36);
       for (var i = 0; i * stepW + 0.5 <= len - 0.4; i++) {
         var dW = 0.5 + i * stepW;
         var cxW = t.from[0] + ux * dW, czW = t.from[1] + uz * dW;
@@ -1052,15 +1063,24 @@
         var uM = (uL + uR) / 2, spanW = uR - uL;
         var bxW = cxW + px * uM, bzW = czW + pz * uM;
         // Верхний пролёт: у трапеции он уже, верхняк и затяжки идут по нему.
-        var spT = straight ? spW : propSpan(cxW, czW, px, pz, ty + H - 1, maxW);
+        var spT = (straight && !bevel) ? spW
+                 : propSpan(cxW, czW, px, pz, ty + beamRowW, maxW);
         var uLt = -spT.l + inset, uRt = spT.r - inset;
+        if (bevel && straight) {
+          // Прямое сечение: балка не доходит до стены, иначе плечо вырождается
+          // в продолжение стойки. У трапеции откос даёт плечо сам по себе.
+          uLt = Math.max(uLt, uL + 0.85);
+          uRt = Math.min(uRt, uR - 0.85);
+        }
         var uMt = (uLt + uRt) / 2, spanT = uRt - uLt;
         var bxT = cxW + px * uMt, bzT = czW + pz * uMt;
-        if (straight) {
+        if (!bevel) {
+          // Прямые углы: стойка идёт до верхняка (у трапеции — до его уровня).
+          var postHn = straight ? postHW : postHT;
           for (var sd = -1; sd <= 1; sd += 2) {
-            addPropBox(bxW + px * (spanW / 2 - 0.09) * sd, ty + postHW / 2,
+            addPropBox(bxW + px * (spanW / 2 - 0.09) * sd, ty + postHn / 2,
                        bzW + pz * (spanW / 2 - 0.09) * sd,
-                       0.18, postHW, 0.18, AX, AZ, rr, gg, bb);
+                       0.18, postHn, 0.18, AX, AZ, rr, gg, bb);
           }
         } else {
           var riseW = (H - 0.27) - postHT;
@@ -1078,10 +1098,10 @@
                        rr * 0.94, gg * 0.94, bb * 0.94);
           }
         }
-        addPropBox(bxT, ty + H - 0.16, bzT, 0.22, 0.22, spanT + 0.12, AX, AZ,
+        addPropBox(bxT, beamYW, bzT, 0.22, 0.22, spanT + 0.12, AX, AZ,
                    rr * 0.92, gg * 0.92, bb * 0.92);
         if (i % 3 === 1) {
-          addPropBox(bxT, ty + H - 0.36, bzT, stepW + 0.12, 0.09, 0.20, AX, AZ,
+          addPropBox(bxT, tieYW, bzT, stepW + 0.12, 0.09, 0.20, AX, AZ,
                      rr * 0.84, gg * 0.84, bb * 0.84);
         }
         if (i % 2 === 0) {
@@ -1103,6 +1123,9 @@
       var maxC = Math.max(floorW * 0.5 + 2.4, 4);
       var postH = H * 0.62;
       var riseC = H - postH - 0.22;
+      // Балка: у скошенных углов — под потолком, у прямых — на голове стоек.
+      var beamRowC = (!bevel && !straight) ? Math.round(postH) : H - 1;
+      var beamYC = (!bevel && !straight) ? (ty + postH + 0.14) : (ty + H - 0.17);
       for (var j = 0; j * stepC + 0.6 <= len - 0.5; j++) {
         var dC = 0.6 + j * stepC;
         var cxC = t.from[0] + ux * dC, czC = t.from[1] + uz * dC;
@@ -1116,16 +1139,22 @@
           if (spf.l > spF.l) spF.l = spf.l;
           if (spf.r > spF.r) spF.r = spf.r;
         }
-        var spT2 = propSpan(cxC, czC, px, pz, ty + H - 1, maxC);
+        var spT2 = propSpan(cxC, czC, px, pz, ty + beamRowC, maxC);
         var uLf = -spF.l + inset, uRf = spF.r - inset;
         var uLt2 = -spT2.l + inset, uRt2 = spT2.r - inset;
-        // У прямых форм плеча нет — стойка идёт до самой балки.
-        var postYC = straight ? (H - 0.31) : postH;
+        if (bevel && straight) {
+          // Прямое сечение: балка не доходит до стены, иначе плечо вырождается
+          // в продолжение стойки. У трапеции откос даёт плечо сам по себе.
+          uLt2 = Math.max(uLt2, uLf + 0.85);
+          uRt2 = Math.min(uRt2, uRf - 0.85);
+        }
+        // У прямых углов плеча нет — стойка идёт до самой балки.
+        var postYC = bevel ? postH : (straight ? (H - 0.31) : postH);
         for (var sd3 = -1; sd3 <= 1; sd3 += 2) {
           var uPostC = (sd3 < 0) ? (uLf + 0.13) : (uRf - 0.13);
           addPropBox(cxC + px * uPostC, ty + postYC / 2, czC + pz * uPostC,
                      0.26, postYC, 0.26, AX, AZ, cr, cg, cb);
-          if (!straight) {
+          if (bevel) {
             // Плечо: низ у стойки (снаружи), верх у торца балки (внутри) — трапеция.
             var uTopC = (sd3 < 0) ? uLt2 : uRt2;
             var runC = uTopC - uPostC;
@@ -1136,7 +1165,7 @@
                        cr * 0.93, cg * 0.93, cb * 0.93);
           }
         }
-        addPropBox(cxC + px * ((uLt2 + uRt2) / 2), ty + H - 0.17,
+        addPropBox(cxC + px * ((uLt2 + uRt2) / 2), beamYC,
                    czC + pz * ((uLt2 + uRt2) / 2),
                    0.34, 0.28, (uRt2 - uLt2) + 0.12, AX, AZ, cr, cg, cb);
       }
