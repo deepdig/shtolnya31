@@ -362,7 +362,7 @@ window.DUNGEON_CONFIG = {
       "id": "t14",
       "level": 0,
       "style": "branch",
-      "type": "rock",
+      "type": "stoneBlocks",
       "rails": false,
       "from": [
         59,
@@ -386,6 +386,36 @@ window.DUNGEON_CONFIG = {
       "to": [
         69,
         101
+      ]
+    },
+    {
+      "id": "t16",
+      "level": 0,
+      "style": "main",
+      "type": "stoneBlocks",
+      "rails": false,
+      "from": [
+        48,
+        113
+      ],
+      "to": [
+        48,
+        104
+      ]
+    },
+    {
+      "id": "t17",
+      "level": 0,
+      "style": "main",
+      "type": "stoneBlocks",
+      "rails": false,
+      "from": [
+        48,
+        104
+      ],
+      "to": [
+        28,
+        104
       ]
     }
   ],
@@ -598,6 +628,16 @@ window.DUNGEON_CONFIG = {
       ],
       "radius": 1.5,
       "strength": 1600
+    },
+    {
+      "id": "o4",
+      "level": 0,
+      "at": [
+        28,
+        104
+      ],
+      "radius": 1.5,
+      "strength": 1600
     }
   ],
   "carts": [
@@ -709,6 +749,16 @@ window.DUNGEON_CONFIG = {
         114.5
       ],
       "yaw": 1.6,
+      "ore": false
+    },
+    {
+      "id": "c10",
+      "level": 0,
+      "at": [
+        32.5,
+        104.5
+      ],
+      "yaw": 0,
       "ore": false
     }
   ],

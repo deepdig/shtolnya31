@@ -213,7 +213,9 @@
     { id: 'trapezoidConcrete', n: 4, label: 'Трапеция с бетонными крепями',
       hint: 'рамы с плечиками, как на фото' },
     { id: 'rock', n: 5, label: 'Неровная порода',
-      hint: 'рваные стены, завал в тупике' }
+      hint: 'рваные стены, завал в тупике' },
+    { id: 'stoneBlocks', n: 6, label: 'Камни-блоки',
+      hint: 'стены, потолок и пол из выступающих блоков' }
   ];
   var TUNNEL_TYPE_BY_ID = {};
   TUNNEL_TYPES.forEach(function (tt) { TUNNEL_TYPE_BY_ID[tt.id] = tt; });
@@ -223,7 +225,8 @@
     rect: 'rgba(105,140,180,0.62)',
     rectWood: 'rgba(185,140,80,0.62)',
     trapezoidConcrete: 'rgba(170,175,180,0.62)',
-    rock: 'rgba(145,112,82,0.68)'
+    rock: 'rgba(145,112,82,0.68)',
+    stoneBlocks: 'rgba(150,124,96,0.68)'
   };
 
   function tunnelTypeInfo(id) {
@@ -508,6 +511,24 @@
         if (tunnelEndIsDead(t, t.to[0], t.to[1])) {
           var pt = worldToScreen(t.to[0], t.to[1]);
           drawRubble(pt.x, pt.y, seedBase + 2, st.floorWidth * view.scale);
+        }
+      }
+
+      // Камни-блоки: частая штриховка вдоль обеих кромок.
+      if (tt === 'stoneBlocks') {
+        var blockStep = 0.62 * view.scale;
+        if (blockStep > 4) {
+          ctx.strokeStyle = 'rgba(196,166,132,0.85)';
+          ctx.lineWidth = 1.4;
+          for (var bs = blockStep * 0.5; bs < slen - 1; bs += blockStep) {
+            var bx0 = a.x + dxs * (bs / slen), by0 = a.y + dys * (bs / slen);
+            for (var bsd = -1; bsd <= 1; bsd += 2) {
+              ctx.beginPath();
+              ctx.moveTo(bx0 + nrmX * (halfPx - 2) * bsd, by0 + nrmY * (halfPx - 2) * bsd);
+              ctx.lineTo(bx0 + nrmX * (halfPx + 1) * bsd, by0 + nrmY * (halfPx + 1) * bsd);
+              ctx.stroke();
+            }
+          }
         }
       }
 

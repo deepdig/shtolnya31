@@ -1087,6 +1087,12 @@
       return;
     }
 
+    if (tt === "stoneBlocks") {
+      // Вся выработка выложена камнями-блоками (как завал, но по всей длине).
+      addStoneBlocks(t, ty, floorW);
+      return;
+    }
+
     if (tt === "rock") {
       // Завал в тупике: куча камней в сечении выработки.
       if (tunnelEndIsDead(t, t.from[0], t.from[1], t.level)) {
@@ -1094,6 +1100,141 @@
       }
       if (tunnelEndIsDead(t, t.to[0], t.to[1], t.level)) {
         addRockPile(t.to[0], t.to[1], ty, -ux, -uz, px, pz, floorW);
+      }
+    }
+  }
+
+  // Стены, потолок и пол выработки из камней-блоков: плиты лепятся на каждую
+  // открытую грань воксельного основания, которая образует поверхность этой
+  // выработки. Вырезанный проход шире номинальной ширины и смещён от оси,
+  // поэтому габарит кладки меряется по сетке, а не берётся из floorWidth.
+  function addStoneBlocks(t, ty, floorW) {
+    var dx = t.to[0] - t.from[0], dz = t.to[1] - t.from[1];
+    var len = Math.sqrt(dx * dx + dz * dz);
+    if (len < 1.2) return;
+    var ux = dx / len, uz = dz / len;        // вдоль выработки
+    var px = -uz, pz = ux;                   // поперёк
+    var H = TUNNEL_HEIGHT;
+    var seedX = Math.round(t.from[0] * 10), seedZ = Math.round(t.from[1] * 10);
+    var box = floorW * 0.5 + 3.0;            // габарит под вырезанную выработку
+    var x0 = Math.max(0, Math.floor(Math.min(t.from[0], t.to[0]) - box));
+    var x1 = Math.min(WORLD_W - 1, Math.ceil(Math.max(t.from[0], t.to[0]) + box));
+    var z0 = Math.max(0, Math.floor(Math.min(t.from[1], t.to[1]) - box));
+    var z1 = Math.min(WORLD_D - 1, Math.ceil(Math.max(t.from[1], t.to[1]) + box));
+    var n = 0;
+
+    // Габарит кладки по каждой стороне: медиана фактических расстояний до стен
+    // по длине выработки. На стыке с другой выработкой замер «уходит» в её
+    // проход и даёт 8–20 м — одиночный выброс не должен расширять кладку.
+    var capL, capR;
+    (function () {
+      var ls = [], rs = [], maxD = floorW * 0.5 + 4;
+      for (var st = 0; st <= len; st += 1.0) {
+        var cx = t.from[0] + ux * st, cz = t.from[1] + uz * st;
+        var rows = [ty + 1, ty + H - 2];
+        for (var ri = 0; ri < rows.length; ri++) {
+          var sp = propSpan(cx, cz, px, pz, rows[ri], maxD);
+          ls.push(sp.l);
+          rs.push(sp.r);
+        }
+      }
+      ls.sort(function (a, b) { return a - b; });
+      rs.sort(function (a, b) { return a - b; });
+      capL = (ls.length ? ls[ls.length >> 1] : floorW * 0.5) + 0.8;
+      capR = (rs.length ? rs[rs.length >> 1] : floorW * 0.5) + 0.8;
+    })();
+
+    // Грань относится к этой выработке, если луч от её оси доходит до грани,
+    // не встречая породу раньше: стены соседней выработки за целиком не наши.
+    function isOwnFace(fx, fz, y) {
+      var s = clamp(((fx - t.from[0]) * dx + (fz - t.from[1]) * dz) / (len * len), 0, 1);
+      var ax = t.from[0] + dx * s, az = t.from[1] + dz * s;
+      var vx = fx - ax, vz = fz - az;
+      var vd = Math.sqrt(vx * vx + vz * vz);
+      if (vd < 0.05) return true;
+      var hit = propWallDist(ax, az, vx / vd, vz / vd, y, vd + 0.5);
+      return hit >= vd - 0.35;
+    }
+
+    // Кладка — только в габарите своей выработки: вдоль оси не дальше 0.8 м за
+    // торцом (откос проёма), поперёк — не дальше стены своей стороны. Так
+    // камень доходит до края стыка, но не залезает в чужой проход. Общий фильтр
+    // крепей propInCrossing здесь не годится: он оставляет у стыка полосу
+    // шириной 1.3 м за номинальной стеной.
+    function stoneFaceOk(fx, fz, y) {
+      var s = ((fx - t.from[0]) * dx + (fz - t.from[1]) * dz) / (len * len);
+      if (s < -0.8 / len || s > 1 + 0.8 / len) return false;
+      s = clamp(s, 0, 1);
+      var ax = t.from[0] + dx * s, az = t.from[1] + dz * s;
+      var pr = (fx - ax) * px + (fz - az) * pz;     // со знаком: + в сторону p
+      if (pr < 0 ? -pr > capL : pr > capR) return false;
+      return isOwnFace(fx, fz, y);
+    }
+
+    // Четыре плиты внахлёст на квадратный метр открытой грани.
+    // nrm — нормаль грани наружу (в выработку), g — горизонтальная ось вдоль
+    // грани, v — вторая ось вдоль грани (вертикаль у стен, Z у потолка/пола).
+    function coverFace(fx, fy, fz, nx, ny, nz, gx, gy, gz) {
+      var vx = 0, vy = ny === 0 ? 1 : 0, vz = ny === 0 ? 0 : 1;
+      for (var i = 0; i < 2; i++) {
+        for (var j = 0; j < 2; j++) {
+          var h1 = hash3(n + i * 31 + j * 7, Math.round(fx * 10), Math.round(fz * 10), 151);
+          var h2 = hash3(n + i * 31 + j * 7, Math.round(fy * 10), Math.round(fz * 10), 157);
+          var h3 = hash3(n + i * 31 + j * 7, Math.round(fx * 10), Math.round(fy * 10), 163);
+          var h4 = hash3(n + i * 31 + j * 7, Math.round(fz * 10), Math.round(fy * 10), 167);
+          var tone = 0.19 + h4 * 0.16;
+          var thick = 0.32 + h3 * 0.16;
+          var out = 0.05 + h1 * 0.11;              // выступание из основания
+          var off = out - thick * 0.5;             // центр плиты относительно грани
+          var uOff = (i ? 0.25 : -0.25) + (h1 - 0.5) * 0.06;
+          var vOff = (j ? 0.25 : -0.25) + (h2 - 0.5) * 0.06;
+          var ang = (h3 - 0.5) * 0.5;              // поворот плиты в её плоскости
+          var ca = Math.cos(ang), sa = Math.sin(ang);
+          addPropBox(
+            fx + nx * off + gx * uOff + vx * vOff,
+            fy + ny * off + gy * uOff + vy * vOff,
+            fz + nz * off + gz * uOff + vz * vOff,
+            0.82 + h2 * 0.16, 0.82 + h1 * 0.15, thick,
+            [gx * ca + vx * sa, gy * ca + vy * sa, gz * ca + vz * sa],
+            [nx + (h2 - 0.5) * 0.16, ny + (h3 - 0.5) * 0.16, nz + (h1 - 0.5) * 0.16],
+            tone * 1.05, tone * 0.94, tone * 0.78);
+          n++;
+        }
+      }
+    }
+
+    // --- Стены: на каждую открытую вертикальную грань вокселя ---
+    for (var x = x0; x <= x1; x++) {
+      for (var z = z0; z <= z1; z++) {
+        // Верхний и нижний ряд тоже: у ступеней их боковые грани открыты.
+        for (var y = Math.max(0, ty - 1); y <= Math.min(WORLD_H - 1, ty + H); y++) {
+          if (!solidAt(x, y, z)) continue;
+          for (var k = 0; k < 4; k++) {
+            var nx = (k === 0) ? 1 : (k === 1 ? -1 : 0);
+            var nz = (k === 2) ? 1 : (k === 3 ? -1 : 0);
+            if (solidAt(x + nx, y, z + nz)) continue;
+            var fxc = x + 0.5 + nx * 0.5, fzc = z + 0.5 + nz * 0.5;
+            if (!stoneFaceOk(fxc, fzc, y)) continue;
+            coverFace(fxc, y + 0.5, fzc, nx, 0, nz, -nz, 0, nx);
+          }
+        }
+      }
+    }
+
+    // --- Потолок и пол: на каждую открытую горизонтальную грань ---
+    var yc = ty + H;
+    for (var cx = x0; cx <= x1; cx++) {
+      for (var cz = z0; cz <= z1; cz++) {
+        var fx2 = cx + 0.5, fz2 = cz + 0.5;
+        if (yc < WORLD_H && solidAt(cx, yc, cz) && !solidAt(cx, yc - 1, cz) &&
+            stoneFaceOk(fx2, fz2, yc - 1)) {
+          coverFace(fx2, yc, fz2, 0, -1, 0, 1, 0, 0);
+        }
+        // Пол не трогаем при наличии рельсов: шпалы должны быть видны.
+        if (!t.rails && ty > 0 && solidAt(cx, ty - 1, cz) && !solidAt(cx, ty, cz) &&
+            stoneFaceOk(fx2, fz2, ty)) {
+          coverFace(fx2, ty, fz2, 0, 1, 0, 1, 0, 0);
+        }
       }
     }
   }
@@ -1209,7 +1350,8 @@
       var floorW = st.floorWidth, ceilW = st.ceilWidth;
 
       // Прямоугольное сечение: стены вертикальны, потолок плоский.
-      if (tt === "rect" || tt === "rectWood" || tt === "rock") ceilW = floorW;
+      if (tt === "rect" || tt === "rectWood" || tt === "rock" ||
+          tt === "stoneBlocks") ceilW = floorW;
 
       // Порода: неровные стены — ширина гуляет по длине выработки.
       var jag = (tt === "rock") ? 0.45 : 0;
@@ -1307,14 +1449,16 @@
       var pst = cfg.world.tunnelStyles[ptn.style || "main"] || { floorWidth: 2, ceilWidth: 2 };
       var ptt = ptn.type || "concrete";
       var pw = pst.floorWidth, pc = pst.ceilWidth;
-      if (ptt === "rect" || ptt === "rectWood" || ptt === "rock") pc = pw;
+      if (ptt === "rect" || ptt === "rectWood" || ptt === "rock" ||
+          ptt === "stoneBlocks") pc = pw;
       addTunnelProps(ptn, ptt, pty, pw, pc);
     }
 
     // --- Сырые стены из породы (туннели типа "rock") ---
     for (var rk = 0; rk < cfg.tunnels.length; rk++) {
       var rt = cfg.tunnels[rk];
-      if ((rt.type || "concrete") !== "rock") continue;
+      var rtt = rt.type || "concrete";
+      if (rtt !== "rock" && rtt !== "stoneBlocks") continue;
       var rst = cfg.world.tunnelStyles[rt.style || "main"] || { floorWidth: 2.2 };
       markRockWalls(rt, levelY[rt.level], rst.floorWidth);
     }
