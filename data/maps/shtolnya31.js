@@ -245,7 +245,7 @@ window.DUNGEON_CONFIG = {
         92,
         117
       ],
-      "type": "rect"
+      "type": "stoneBlocks"
     },
     {
       "id": "t3",
@@ -287,7 +287,8 @@ window.DUNGEON_CONFIG = {
       "to": [
         92,
         133
-      ]
+      ],
+      "type": "stoneBlocks"
     },
     {
       "id": "t6",
@@ -301,7 +302,8 @@ window.DUNGEON_CONFIG = {
       "to": [
         24,
         73
-      ]
+      ],
+      "type": "stoneBlocks"
     },
     {
       "id": "t7",
@@ -315,7 +317,9 @@ window.DUNGEON_CONFIG = {
       "to": [
         24,
         61
-      ]
+      ],
+      "type": "stoneBlocks",
+      "support": "wood"
     },
     {
       "id": "t8",
@@ -327,9 +331,10 @@ window.DUNGEON_CONFIG = {
         61
       ],
       "to": [
-        61,
+        60,
         45
-      ]
+      ],
+      "type": "stoneBlocks"
     },
     {
       "id": "t11",
@@ -338,19 +343,22 @@ window.DUNGEON_CONFIG = {
       "rails": false,
       "from": [
         76,
-        132
+        131
       ],
       "to": [
         76,
         124
-      ]
+      ],
+      "type": "rock",
+      "support": "wood",
+      "frame": "bevel"
     },
     {
       "id": "t12",
       "level": 0,
       "style": "branch",
-      "type": "rectWood",
-      "rails": true,
+      "type": "stoneBlocks",
+      "rails": false,
       "from": [
         80,
         115
@@ -358,7 +366,8 @@ window.DUNGEON_CONFIG = {
       "to": [
         80,
         100
-      ]
+      ],
+      "support": "wood"
     },
     {
       "id": "t14",
@@ -379,7 +388,7 @@ window.DUNGEON_CONFIG = {
       "id": "t15",
       "level": 0,
       "style": "main",
-      "type": "trapezoid",
+      "type": "stoneBlocks",
       "rails": false,
       "from": [
         69,
@@ -389,7 +398,8 @@ window.DUNGEON_CONFIG = {
         69,
         101
       ],
-      "support": "concrete"
+      "support": "concrete",
+      "frame": "straight"
     },
     {
       "id": "t16",
@@ -568,7 +578,7 @@ window.DUNGEON_CONFIG = {
         45
       ],
       "withLadder": true,
-      "label": "Новая шахта"
+      "label": "Центральная шахта"
     }
   ],
   "oreSources": [
@@ -596,7 +606,7 @@ window.DUNGEON_CONFIG = {
       "id": "o0",
       "level": 0,
       "at": [
-        73,
+        74,
         96
       ],
       "radius": 1.5,
@@ -638,6 +648,26 @@ window.DUNGEON_CONFIG = {
       "at": [
         28,
         104
+      ],
+      "radius": 1.5,
+      "strength": 1600
+    },
+    {
+      "id": "o5",
+      "level": 0,
+      "at": [
+        71,
+        96
+      ],
+      "radius": 1.5,
+      "strength": 1600
+    },
+    {
+      "id": "o6",
+      "level": 0,
+      "at": [
+        68,
+        96
       ],
       "radius": 1.5,
       "strength": 1600
@@ -760,6 +790,26 @@ window.DUNGEON_CONFIG = {
       "at": [
         32.5,
         104.5
+      ],
+      "yaw": 0,
+      "ore": false
+    },
+    {
+      "id": "c11",
+      "level": 0,
+      "at": [
+        76.5,
+        126.5
+      ],
+      "yaw": 0,
+      "ore": false
+    },
+    {
+      "id": "c12",
+      "level": 0,
+      "at": [
+        75.5,
+        124.5
       ],
       "yaw": 0,
       "ore": false

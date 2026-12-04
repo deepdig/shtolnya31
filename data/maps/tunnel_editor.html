@@ -132,8 +132,10 @@
 </div>
 
 <div id="bottombar">
-  <button class="btn" id="btnSave">💾 Сохранить dungeon.js</button>
+  <button class="btn" id="btnSave">💾 Сохранить</button>
   <button class="btn secondary" id="btnLoadFile">📂 Загрузить…</button>
+  <button class="btn secondary" id="btnPickFolder">📁 Папка…</button>
+  <span id="fileLabel" style="font-size:11px;color:#8f9a8f;margin-left:4px;max-width:280px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">файл не выбран</span>
   <input type="file" id="fileInput" accept=".js,.json,.txt" style="display:none">
   <button class="btn secondary" id="btnExportJson">📄 Экспорт JSON</button>
   <span id="status">Готово</span>
@@ -1932,39 +1934,274 @@
     }, 100);
   }
 
-  function saveDungeonJs() {
-    var content = buildOutput();
-    if (window.showSaveFilePicker) {
-      window.showSaveFilePicker({
-        suggestedName: 'dungeon.js',
-        types: [{ description: 'JavaScript-файл', accept: { 'text/javascript': ['.js'] } }]
-      }).then(function (handle) {
-        return handle.createWritable().then(function (w) {
-          return w.write(content).then(function () { return w.close(); });
-        });
-      }).then(function () {
-        setStatus('✓ Сохранено в dungeon.js');
-      }).catch(function (err) {
-        if (err && err.name === 'AbortError') { setStatus('Сохранение отменено'); return; }
-        console.warn('File System Access failed, fallback to download:', err);
-        downloadFile('dungeon.js', content);
-        setStatus('✓ Скачано dungeon.js — замените старый файл');
+  // ------------------------------------------------------------
+  //  File System Access: запоминание файла и папки редактора
+  // ------------------------------------------------------------
+  // Браузер не сообщает странице её путь на диске, поэтому «папка редактора»
+  // запоминается один раз: handle файла/папки кладём в IndexedDB, а дальше
+  // «Сохранить» пишет без диалога, а диалоги «Открыть/Сохранить как» стартуют
+  // в родительской папке этого файла (startIn).
+  var FSA = !!(window.showSaveFilePicker && window.showOpenFilePicker);
+  var currentFileHandle = null;
+  var currentDirHandle = null;
+
+  function idbOpen() {
+    return new Promise(function (resolve, reject) {
+      if (!window.indexedDB) { reject(new Error('IndexedDB недоступен')); return; }
+      var r = indexedDB.open('shtolnya_editor', 1);
+      r.onupgradeneeded = function () {
+        var db = r.result;
+        if (!db.objectStoreNames.contains('handles')) db.createObjectStore('handles');
+      };
+      r.onsuccess = function () { resolve(r.result); };
+      r.onerror = function () { reject(r.error || new Error('IndexedDB error')); };
+    });
+  }
+
+  function idbGet(key) {
+    return idbOpen().then(function (db) {
+      return new Promise(function (resolve) {
+        try {
+          var req = db.transaction('handles', 'readonly').objectStore('handles').get(key);
+          req.onsuccess = function () { resolve(req.result || null); };
+          req.onerror = function () { resolve(null); };
+        } catch (e) { resolve(null); }
       });
-    } else {
-      downloadFile('dungeon.js', content);
+    }).catch(function () { return null; });
+  }
+
+  function idbSet(key, value) {
+    return idbOpen().then(function (db) {
+      return new Promise(function (resolve) {
+        try {
+          var tx = db.transaction('handles', 'readwrite');
+          tx.objectStore('handles').put(value, key);
+          tx.oncomplete = function () { resolve(true); };
+          tx.onerror = function () { resolve(false); };
+        } catch (e) { resolve(false); }
+      });
+    }).catch(function () { return false; });
+  }
+
+  function ensurePermission(handle, mode) {
+    var m = { mode: mode || 'readwrite' };
+    if (!handle || !handle.queryPermission) return Promise.resolve(false);
+    return handle.queryPermission(m).then(function (state) {
+      if (state === 'granted') return true;
+      // requestPermission допустим только из обработчика действия пользователя
+      if (state === 'prompt' && handle.requestPermission) {
+        return handle.requestPermission(m).then(function (s) { return s === 'granted'; });
+      }
+      return false;
+    }).catch(function () { return false; });
+  }
+
+  function handleLabel(handle) {
+    if (!handle) return 'файл не выбран';
+    return currentDirHandle ? currentDirHandle.name + '/' + handle.name : handle.name;
+  }
+
+  function updateFileLabel(text) {
+    var el = document.getElementById('fileLabel');
+    if (!el) return;
+    el.textContent = text;
+    el.title = text;
+  }
+
+  function readHandleText(handle) {
+    return handle.getFile().then(function (f) {
+      if (f.text) return f.text();
+      return new Promise(function (resolve, reject) {
+        var reader = new FileReader();
+        reader.onload = function () { resolve(reader.result); };
+        reader.onerror = function () { reject(reader.error); };
+        reader.readAsText(f);
+      });
+    });
+  }
+
+  function writeHandleText(handle, content) {
+    return handle.createWritable().then(function (w) {
+      return w.write(content).then(function () { return w.close(); });
+    });
+  }
+
+  function applyLoadedText(text, name) {
+    var parsed = null;
+
+    // Вариант 1: "window.DUNGEON_CONFIG = {...};" (с возможными комментариями)
+    var m = String(text).match(/window\.DUNGEON_CONFIG\s*=\s*([\s\S]+?);?\s*$/);
+    if (m) {
+      try { parsed = JSON.parse(m[1].replace(/;\s*$/, '')); } catch (e1) {}
+    }
+    // Вариант 2: чистый JSON
+    if (!parsed) {
+      try { parsed = JSON.parse(text); } catch (e2) {}
+    }
+    if (!parsed) throw new Error('не удалось распознать формат (нужен dungeon.js или dungeon.json)');
+
+    cfg = parsed;
+    ['tunnels', 'junctions', 'rooms', 'shafts', 'oreSources', 'carts', 'signs'].forEach(function (k) {
+      if (!Array.isArray(cfg[k])) cfg[k] = [];
+    });
+    if (!Array.isArray(cfg.levels) || cfg.levels.length === 0) {
+      cfg.levels = [{ id: 0, y: 64, name: 'Горизонт 0' }];
+    }
+    if (!cfg.world) cfg.world = defaultConfig().world;
+    if (!cfg.world.tunnelStyles) cfg.world.tunnelStyles = defaultConfig().world.tunnelStyles;
+    if (!cfg.start) cfg.start = { level: cfg.levels[0].id, at: [cfg.world.size.x / 2, cfg.world.size.z / 2], yaw: 0 };
+
+    currentLevelId = cfg.levels[0].id;
+    selected = null; pendingTunnel = null; drag = null; isPanning = false;
+    renderLevelTabs(); renderProps(); fitView(); redraw();
+    setStatus('✓ Загружено: ' + name);
+  }
+
+  async function saveWithPicker(content) {
+    var name = 'dungeon.js';
+    if (!window.showSaveFilePicker) {
+      downloadFile(name, content);
+      setStatus('✓ Скачано dungeon.js — замените старый файл');
+      return;
+    }
+    var opts = {
+      id: 'shtolnya-dungeon',
+      suggestedName: name,
+      types: [{ description: 'JavaScript-файл', accept: { 'text/javascript': ['.js'] } }]
+    };
+    var startIn = currentDirHandle || currentFileHandle;
+    if (startIn) opts.startIn = startIn;
+
+    try {
+      var handle = await window.showSaveFilePicker(opts);
+      await writeHandleText(handle, content);
+      currentFileHandle = handle;
+      await idbSet('file', handle);
+      updateFileLabel(handleLabel(handle));
+      setStatus('✓ Сохранено в ' + handleLabel(handle));
+    } catch (err) {
+      if (err && err.name === 'AbortError') { setStatus('Сохранение отменено'); return; }
+      console.warn('File System Access failed, fallback to download:', err);
+      downloadFile(name, content);
       setStatus('✓ Скачано dungeon.js — замените старый файл');
     }
   }
 
+  async function saveDungeonJs() {
+    var content = buildOutput();
+
+    if (currentFileHandle) {
+      try {
+        if (await ensurePermission(currentFileHandle, 'readwrite')) {
+          await writeHandleText(currentFileHandle, content);
+          setStatus('✓ Сохранено в ' + handleLabel(currentFileHandle));
+          return;
+        }
+      } catch (err) {
+        console.warn('Не удалось записать в запомненный файл, открываю диалог:', err);
+      }
+    }
+    await saveWithPicker(content);
+  }
+
+  async function openFile() {
+    if (!window.showOpenFilePicker) { document.getElementById('fileInput').click(); return; }
+
+    var opts = {
+      id: 'shtolnya-dungeon-open',
+      types: [{
+        description: 'Карта (dungeon.js / dungeon.json)',
+        accept: { 'text/javascript': ['.js'], 'application/json': ['.json'], 'text/plain': ['.txt'] }
+      }]
+    };
+    var startIn = currentFileHandle || currentDirHandle;
+    if (startIn) opts.startIn = startIn;
+
+    try {
+      var handles = await window.showOpenFilePicker(opts);
+      var handle = handles && handles[0];
+      if (!handle) return;
+      var text = await readHandleText(handle);
+      applyLoadedText(text, handle.name);
+      currentFileHandle = handle;
+      await idbSet('file', handle);
+      updateFileLabel(handleLabel(handle));
+    } catch (err) {
+      if (err && err.name === 'AbortError') { setStatus('Загрузка отменена'); return; }
+      console.warn('showOpenFilePicker failed, fallback to input:', err);
+      document.getElementById('fileInput').click();
+    }
+  }
+
+  async function pickFolder() {
+    if (!window.showDirectoryPicker) {
+      setStatus('Браузер не поддерживает выбор папки', true);
+      return;
+    }
+    try {
+      var dir = await window.showDirectoryPicker({ id: 'shtolnya-maps', mode: 'readwrite' });
+      currentDirHandle = dir;
+      await idbSet('dir', dir);
+
+      var fh = null;
+      try { fh = await dir.getFileHandle('dungeon.js'); } catch (e) { fh = null; }
+
+      if (fh && currentFileHandle !== fh) {
+        if (confirm('Папка «' + dir.name + '»: загрузить dungeon.js из неё?')) {
+          var text = await readHandleText(fh);
+          applyLoadedText(text, 'dungeon.js');
+          currentFileHandle = fh;
+          await idbSet('file', fh);
+        }
+      }
+      if (!currentFileHandle) {
+        updateFileLabel(dir.name + '/dungeon.js');
+        setStatus('Папка: ' + dir.name);
+      } else {
+        updateFileLabel(handleLabel(currentFileHandle));
+      }
+    } catch (err) {
+      if (err && err.name === 'AbortError') { setStatus('Выбор папки отменён'); return; }
+      console.warn('showDirectoryPicker failed:', err);
+      setStatus('Не удалось выбрать папку: ' + err.message, true);
+    }
+  }
+
+  async function restoreSavedSession() {
+    if (!FSA) { updateFileLabel('файл не выбран'); return; }
+    try {
+      var dir = await idbGet('dir');
+      if (dir) currentDirHandle = dir;
+
+      var file = await idbGet('file');
+      if (!file) {
+        updateFileLabel(currentDirHandle ? currentDirHandle.name + '/dungeon.js' : 'файл не выбран');
+        return;
+      }
+      currentFileHandle = file;
+      updateFileLabel(handleLabel(file));
+
+      var state = file.queryPermission ? await file.queryPermission({ mode: 'readwrite' }) : 'denied';
+      if (state === 'granted') {
+        var text = await readHandleText(file);
+        applyLoadedText(text, file.name);
+        setStatus('✓ Открыт ' + handleLabel(file));
+      } else {
+        setStatus('Файл: ' + handleLabel(file) + ' — нажмите «Загрузить» или «Сохранить»');
+      }
+    } catch (err) {
+      console.warn('Не удалось восстановить последний файл:', err);
+      setStatus('Не удалось открыть прошлый файл — используйте «Загрузить…»', true);
+    }
+  }
+
   document.getElementById('btnSave').addEventListener('click', saveDungeonJs);
+  document.getElementById('btnLoadFile').addEventListener('click', openFile);
+  document.getElementById('btnPickFolder').addEventListener('click', pickFolder);
 
   document.getElementById('btnExportJson').addEventListener('click', function () {
     downloadFile('dungeon.json', JSON.stringify(cfg, null, 2), 'application/json');
     setStatus('✓ Экспортирован dungeon.json');
-  });
-
-  document.getElementById('btnLoadFile').addEventListener('click', function () {
-    document.getElementById('fileInput').click();
   });
 
   document.getElementById('fileInput').addEventListener('change', function (e) {
@@ -1973,41 +2210,18 @@
     var reader = new FileReader();
     reader.onload = function () {
       try {
-        var text = reader.result;
-        var parsed = null;
-
-        // Вариант 1: "window.DUNGEON_CONFIG = {...};" (с возможными комментариями)
-        var m = String(text).match(/window\.DUNGEON_CONFIG\s*=\s*([\s\S]+?);?\s*$/);
-        if (m) {
-          try { parsed = JSON.parse(m[1].replace(/;\s*$/, '')); } catch (e1) {}
-        }
-        // Вариант 2: чистый JSON
-        if (!parsed) {
-          try { parsed = JSON.parse(text); } catch (e2) {}
-        }
-        if (!parsed) throw new Error('не удалось распознать формат (нужен dungeon.js или dungeon.json)');
-
-        cfg = parsed;
-        ['tunnels', 'junctions', 'rooms', 'shafts', 'oreSources', 'carts', 'signs'].forEach(function (k) {
-          if (!Array.isArray(cfg[k])) cfg[k] = [];
-        });
-        if (!Array.isArray(cfg.levels) || cfg.levels.length === 0) {
-          cfg.levels = [{ id: 0, y: 64, name: 'Горизонт 0' }];
-        }
-        if (!cfg.world) cfg.world = defaultConfig().world;
-        if (!cfg.world.tunnelStyles) cfg.world.tunnelStyles = defaultConfig().world.tunnelStyles;
-        if (!cfg.start) cfg.start = { level: cfg.levels[0].id, at: [cfg.world.size.x / 2, cfg.world.size.z / 2], yaw: 0 };
-
-        currentLevelId = cfg.levels[0].id;
-        selected = null; pendingTunnel = null; drag = null; isPanning = false;
-        renderLevelTabs(); renderProps(); fitView(); redraw();
-        setStatus('✓ Загружено: ' + f.name);
+        applyLoadedText(reader.result, f.name);
       } catch (err) {
         setStatus('Ошибка: ' + err.message, true);
       }
     };
     reader.readAsText(f);
     e.target.value = '';
+  });
+
+  // Восстановление прошлого файла после первичной отрисовки канвы
+  requestAnimationFrame(function () {
+    requestAnimationFrame(function () { restoreSavedSession(); });
   });
 
   // ============================================================
