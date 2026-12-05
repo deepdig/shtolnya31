@@ -2771,6 +2771,438 @@ window.MAP_OBJECTS = {
       "url": "data/shtolnya27.html",
       "lat": 44.08593,
       "lng": 43.0339
+    },
+    {
+      "type": "sign",
+      "x": 93,
+      "y": 279,
+      "angle": 0,
+      "label": "Опасная зона",
+      "icon": "radiation",
+      "bgColor": "#ffc72e",
+      "borderColor": "#4a3620",
+      "textColor": "#222222",
+      "lat": 44.094811244147024,
+      "lng": 42.999373089987785
+    },
+    {
+      "type": "sign",
+      "x": 94,
+      "y": 283,
+      "angle": 0,
+      "label": "Опасная зона",
+      "icon": "radiation",
+      "bgColor": "#ffc72e",
+      "borderColor": "#4a3620",
+      "textColor": "#222222",
+      "lat": 44.094321918501954,
+      "lng": 42.99954343121499
+    },
+    {
+      "type": "sign",
+      "x": 96,
+      "y": 326,
+      "angle": 0,
+      "label": "Опасная зона",
+      "icon": "radiation",
+      "bgColor": "#ffc72e",
+      "borderColor": "#4a3620",
+      "textColor": "#222222",
+      "lat": 44.089061667817425,
+      "lng": 42.999884113669395
+    },
+    {
+      "type": "sign",
+      "x": 271,
+      "y": 399,
+      "angle": 0,
+      "label": "Опасная зона",
+      "icon": "radiation",
+      "bgColor": "#ffc72e",
+      "borderColor": "#4a3620",
+      "textColor": "#222222",
+      "lat": 44.08013147479486,
+      "lng": 43.02969382843003
+    },
+    {
+      "type": "sign",
+      "x": 275,
+      "y": 371,
+      "angle": 0,
+      "label": "Опасная зона",
+      "icon": "radiation",
+      "bgColor": "#ffc72e",
+      "borderColor": "#4a3620",
+      "textColor": "#222222",
+      "lat": 44.083556754310365,
+      "lng": 43.03037519333884
+    },
+    {
+      "type": "sign",
+      "x": 329,
+      "y": 383,
+      "angle": 0,
+      "label": "Опасная зона",
+      "icon": "radiation",
+      "bgColor": "#ffc72e",
+      "borderColor": "#4a3620",
+      "textColor": "#222222",
+      "lat": 44.08208877737515,
+      "lng": 43.039573619607836
+    },
+    {
+      "type": "sign",
+      "x": 276,
+      "y": 339,
+      "angle": 0,
+      "label": "Опасная зона",
+      "icon": "radiation",
+      "bgColor": "#ffc72e",
+      "borderColor": "#4a3620",
+      "textColor": "#222222",
+      "lat": 44.087471359470946,
+      "lng": 43.030545534566045
+    },
+    {
+      "type": "sign",
+      "x": 290,
+      "y": 197,
+      "angle": 0,
+      "label": "Опасная зона",
+      "icon": "radiation",
+      "bgColor": "#ffc72e",
+      "borderColor": "#4a3620",
+      "textColor": "#222222",
+      "lat": 44.104842419871005,
+      "lng": 43.032930311746895
+    },
+    {
+      "type": "ruin",
+      "x": 279,
+      "y": 200,
+      "angle": 6.126951411742246,
+      "aditAngle": 0
+    },
+    {
+      "type": "ruin",
+      "x": 280,
+      "y": 199,
+      "angle": 4.918268184228,
+      "aditAngle": 0
+    },
+    {
+      "type": "ruin",
+      "x": 281,
+      "y": 198,
+      "angle": 4.711620173184652,
+      "aditAngle": 0
+    },
+    {
+      "type": "ruin",
+      "x": 282,
+      "y": 197,
+      "angle": 0.21877764475965125,
+      "aditAngle": 0
+    },
+    {
+      "type": "ruin",
+      "x": 283,
+      "y": 197,
+      "angle": 4.46985948476686,
+      "aditAngle": 0
+    },
+    {
+      "type": "ruin",
+      "x": 285,
+      "y": 196,
+      "angle": 1.1029477988444187,
+      "aditAngle": 0
+    },
+    {
+      "type": "ruin",
+      "x": 276,
+      "y": 200,
+      "angle": 1.0817308674673356,
+      "aditAngle": 0
+    },
+    {
+      "type": "ruin",
+      "x": 276,
+      "y": 202,
+      "angle": 2.1378804456843894,
+      "aditAngle": 0
+    },
+    {
+      "type": "ruin",
+      "x": 276,
+      "y": 204,
+      "angle": 4.940697094533615,
+      "aditAngle": 0
+    },
+    {
+      "type": "ruin",
+      "x": 276,
+      "y": 205,
+      "angle": 5.895331653181415,
+      "aditAngle": 0
+    },
+    {
+      "type": "ruin",
+      "x": 277,
+      "y": 205,
+      "angle": 4.7714071591075875,
+      "aditAngle": 0
+    },
+    {
+      "type": "ruin",
+      "x": 278,
+      "y": 206,
+      "angle": 4.691405947394042,
+      "aditAngle": 0
+    },
+    {
+      "type": "ruin",
+      "x": 277,
+      "y": 200,
+      "angle": 0.24585277099337385,
+      "aditAngle": 0
+    },
+    {
+      "type": "ruin",
+      "x": 278,
+      "y": 198,
+      "angle": 0.3744217282433869,
+      "aditAngle": 0
+    },
+    {
+      "type": "ruin",
+      "x": 279,
+      "y": 197,
+      "angle": 1.3170039536156672,
+      "aditAngle": 0
+    },
+    {
+      "type": "ruin",
+      "x": 278,
+      "y": 198,
+      "angle": 0.2957232749971651,
+      "aditAngle": 0
+    },
+    {
+      "type": "ruin",
+      "x": 280,
+      "y": 196,
+      "angle": 0.3839005046127444,
+      "aditAngle": 0
+    },
+    {
+      "type": "ruin",
+      "x": 282,
+      "y": 195,
+      "angle": 1.8304437276413008,
+      "aditAngle": 0
+    },
+    {
+      "type": "ruin",
+      "x": 284,
+      "y": 195,
+      "angle": 0.6821379560128961,
+      "aditAngle": 0
+    },
+    {
+      "type": "ruin",
+      "x": 278,
+      "y": 198,
+      "angle": 0.36251420251603833,
+      "aditAngle": 0
+    },
+    {
+      "type": "ruin",
+      "x": 280,
+      "y": 197,
+      "angle": 2.7776012261793515,
+      "aditAngle": 0
+    },
+    {
+      "type": "ruin",
+      "x": 278,
+      "y": 198,
+      "angle": 5.295744588894799,
+      "aditAngle": 0
+    },
+    {
+      "type": "ruin",
+      "x": 280,
+      "y": 197,
+      "angle": 4.044775660129805,
+      "aditAngle": 0
+    },
+    {
+      "type": "ruin",
+      "x": 276,
+      "y": 198,
+      "angle": 3.9251758230078564,
+      "aditAngle": 0
+    },
+    {
+      "type": "ruin",
+      "x": 279,
+      "y": 204,
+      "angle": 5.0193130738936285,
+      "aditAngle": 0
+    },
+    {
+      "type": "ruin",
+      "x": 280,
+      "y": 205,
+      "angle": 1.5955186404456605,
+      "aditAngle": 0
+    },
+    {
+      "type": "ruin",
+      "x": 282,
+      "y": 205,
+      "angle": 0.9381004296568604,
+      "aditAngle": 0
+    },
+    {
+      "type": "ruin",
+      "x": 279,
+      "y": 206,
+      "angle": 0.7557241115161517,
+      "aditAngle": 0
+    },
+    {
+      "type": "ruin",
+      "x": 276,
+      "y": 206,
+      "angle": 5.871086275927182,
+      "aditAngle": 0
+    },
+    {
+      "type": "ruin",
+      "x": 274,
+      "y": 204,
+      "angle": 1.6633637259787528,
+      "aditAngle": 0
+    },
+    {
+      "type": "ruin",
+      "x": 274,
+      "y": 202,
+      "angle": 2.8231067186710197,
+      "aditAngle": 0
+    },
+    {
+      "type": "ruin",
+      "x": 274,
+      "y": 199,
+      "angle": 3.077047403400176,
+      "aditAngle": 0
+    },
+    {
+      "type": "sign",
+      "x": 361,
+      "y": 204,
+      "angle": 0,
+      "label": "Опасная зона",
+      "icon": "radiation",
+      "bgColor": "#ffc72e",
+      "borderColor": "#4a3620",
+      "textColor": "#222222",
+      "lat": 44.103986099992134,
+      "lng": 43.04502453887835
+    },
+    {
+      "type": "sign",
+      "x": 128,
+      "y": 158,
+      "angle": 0,
+      "label": "Опасная зона",
+      "icon": "radiation",
+      "bgColor": "#ffc72e",
+      "borderColor": "#4a3620",
+      "textColor": "#222222",
+      "lat": 44.109613344910464,
+      "lng": 43.00533503293991
+    },
+    {
+      "type": "sign",
+      "x": 69,
+      "y": 210,
+      "angle": 0,
+      "label": "Опасная зона",
+      "icon": "radiation",
+      "bgColor": "#ffc72e",
+      "borderColor": "#4a3620",
+      "textColor": "#222222",
+      "lat": 44.103252111524526,
+      "lng": 42.9952849005349
+    },
+    {
+      "type": "sign",
+      "x": 49,
+      "y": 382,
+      "angle": 0,
+      "label": "Опасная зона",
+      "icon": "radiation",
+      "bgColor": "#ffc72e",
+      "borderColor": "#4a3620",
+      "textColor": "#222222",
+      "lat": 44.08221110878642,
+      "lng": 42.991878075990826
+    },
+    {
+      "type": "sign",
+      "x": 164,
+      "y": 322,
+      "angle": 0,
+      "label": "Монастырь",
+      "icon": "forest",
+      "bgColor": "#81cacf",
+      "borderColor": "#4a3620",
+      "textColor": "#222222",
+      "lat": 44.0895509934625,
+      "lng": 43.01146731711924
+    },
+    {
+      "type": "sign",
+      "x": 211,
+      "y": 354,
+      "angle": 0,
+      "label": "г.Два брата",
+      "icon": "mountain",
+      "bgColor": "#2edcff",
+      "borderColor": "#4a3620",
+      "textColor": "#222222",
+      "lat": 44.08563638830192,
+      "lng": 43.01947335479781
+    },
+    {
+      "type": "sign",
+      "x": 319,
+      "y": 289,
+      "angle": 0,
+      "label": "Козьи скалы",
+      "icon": "mountain",
+      "bgColor": "#2ed5ff",
+      "borderColor": "#4a3620",
+      "textColor": "#222222",
+      "lat": 44.093587930034346,
+      "lng": 43.0378702073358
+    },
+    {
+      "type": "sign",
+      "x": 257,
+      "y": 129,
+      "angle": 0,
+      "label": "Берегите лес!",
+      "icon": "forest",
+      "bgColor": "#66a36a",
+      "borderColor": "#4a3620",
+      "textColor": "#ffffff",
+      "lat": 44.11316095583724,
+      "lng": 43.027309051249176
     }
   ]
 };

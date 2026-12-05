@@ -39,12 +39,19 @@
         select { width: 100%; background: #1e1e1e; color: #ddd; border: 1px solid #555; padding: 6px; border-radius: 4px; font-size: 13px; box-sizing: border-box; }
         .fog-section { background: #16202e; border: 1px solid #2a3f5f; border-radius: 4px; padding: 8px; margin-top: 8px; }
         .fog-section .fog-title { font-size: 11px; color: #6ba3d9; text-transform: uppercase; margin-bottom: 6px; letter-spacing: 0.5px; }
-        #start-panel, #forest-panel, #adit-panel { background: #1a2332; border: 1px solid #2a4060; border-radius: 4px; padding: 10px; display: none; margin-top: 8px; }
-        #start-panel.visible, #forest-panel.visible, #adit-panel.visible { display: block; }
-        #start-panel .hint, #forest-panel .hint, #adit-panel .hint { font-size: 11px; color: #6ba3d9; margin-bottom: 8px; line-height: 1.4; }
-        #start-panel label, #forest-panel label, #adit-panel label { margin-bottom: 6px; }
-        #start-panel input, #forest-panel input, #adit-panel input { font-size: 12px; padding: 4px; }
+        #start-panel, #forest-panel, #adit-panel, #sign-panel { background: #1a2332; border: 1px solid #2a4060; border-radius: 4px; padding: 10px; display: none; margin-top: 8px; }
+        #start-panel.visible, #forest-panel.visible, #adit-panel.visible, #sign-panel.visible { display: block; }
+        #start-panel .hint, #forest-panel .hint, #adit-panel .hint, #sign-panel .hint { font-size: 11px; color: #6ba3d9; margin-bottom: 8px; line-height: 1.4; }
+        #start-panel label, #forest-panel label, #adit-panel label, #sign-panel label { margin-bottom: 6px; }
+        #start-panel input, #forest-panel input, #adit-panel input, #sign-panel input, #sign-panel select { font-size: 12px; padding: 4px; }
         #start-panel button { font-size: 12px; padding: 6px; margin-top: 4px; }
+        #sign-panel { background: #241f16; border-color: #6a5530; }
+        #sign-panel .hint { color: #d9b978; }
+        .sign-colors { display: flex; gap: 6px; margin-bottom: 6px; }
+        .sign-colors label { flex: 1; font-size: 10px !important; color: #aaa; margin-bottom: 0 !important; }
+        .sign-colors input[type="color"] { width: 100%; height: 26px; background: #1e1e1e; border: 1px solid #555; border-radius: 4px; padding: 1px; cursor: pointer; }
+        #sign-preview { display: block; position: static; width: 100%; background: #1a1a1a; border: 1px solid #444; border-radius: 4px; margin-top: 4px; box-shadow: none; }
+        #sign-list { display: flex; flex-direction: column; gap: 6px; max-height: 240px; overflow-y: auto; margin-top: 8px; }
         #forest-panel { background: #152214; border-color: #2a5c27; }
         #forest-panel .hint { color: #7dc97a; }
         #adit-panel { background: #2a2230; border-color: #5a3f80; }
@@ -177,6 +184,27 @@
             </div>
             
             <button id="tool-start" onclick="setTool('start')" style="width:100%; margin-top:8px; background:#1a3a52; border-color:#2a5a80;">▶ Старт игрока</button>
+
+            <button id="tool-sign" onclick="setTool('sign')" style="width:100%; margin-top:8px; background:#3a3220; border-color:#7a6535;">🪧 Табличка (инфо-щит)</button>
+            <div id="sign-panel">
+                <div class="hint">ЛКМ — поставить табличку на палке.<br>ПКМ — удалить ближайшую.<br>Ниже — список всех табличек карты.</div>
+                <label>Надпись: <input type="text" id="sign-label" value="Инфо" maxlength="40"></label>
+                <label>Иконка:
+                    <select id="sign-icon">
+                        <option value="radiation">☢ Радиация</option>
+                        <option value="forest">🌲 Лес</option>
+                        <option value="mountain">⛰ Гора</option>
+                        <option value="plants">🌿 Растения</option>
+                    </select>
+                </label>
+                <div class="sign-colors">
+                    <label>Фон<input type="color" id="sign-bg" value="#e8d9b0"></label>
+                    <label>Рамка<input type="color" id="sign-border" value="#4a3620"></label>
+                    <label>Надпись<input type="color" id="sign-text" value="#222222"></label>
+                </div>
+                <canvas id="sign-preview" width="260" height="56" title="Предпросмотр таблички"></canvas>
+                <div id="sign-list"></div>
+            </div>
             
             <div style="margin-top: 10px;">
                 <div class="legend"><div class="color-box" style="background:#013220;"></div> Лес</div>
@@ -184,6 +212,7 @@
                 <div class="legend"><div class="color-box" style="background:#888888;"></div> Руины</div>
                 <div class="legend"><div class="color-box" style="background:#666666;"></div> Дорога</div>
                 <div class="legend"><div class="color-box" style="background:#00BFFF;"></div> Старт</div>
+                <div class="legend"><div class="color-box" style="background:#e8d9b0; border:1px solid #4a3620; box-sizing:border-box;"></div> Табличка</div>
             </div>
             <button id="tool-erase" onclick="setTool('erase')" style="width:100%; margin-top:10px; background:#5a1a1a; border-color:#8a2a2a;">Удалить (кисть)</button>
             
@@ -402,6 +431,7 @@
             roadPreviewSig = '';
             updateStartUI();
             updateAditUI();
+            updateSignUI();
             drawOverlay();
         }
 
@@ -958,6 +988,268 @@
             });
         }
 
+        // === ТАБЛИЧКИ (ИНФО-ЩИТЫ) НА ПАЛКЕ ===
+        const SIGN_ICONS = ['radiation', 'forest', 'mountain', 'plants'];
+        const DEFAULT_SIGN = {
+            label: 'Инфо',
+            icon: 'radiation',
+            bgColor: '#e8d9b0',
+            borderColor: '#4a3620',
+            textColor: '#222222'
+        };
+
+        function signIconName(icon) {
+            return SIGN_ICONS.includes(icon) ? icon : DEFAULT_SIGN.icon;
+        }
+
+        function getSigns() {
+            return mapObjects.filter(obj => obj.type === 'sign');
+        }
+
+        // Настройки новой таблички из панели инструмента
+        function getNewSignSettings() {
+            const label = (document.getElementById('sign-label').value || '').trim();
+            return {
+                label: label || DEFAULT_SIGN.label,
+                icon: signIconName(document.getElementById('sign-icon').value),
+                bgColor: document.getElementById('sign-bg').value,
+                borderColor: document.getElementById('sign-border').value,
+                textColor: document.getElementById('sign-text').value
+            };
+        }
+
+        // Векторная иконка: рисуется цветом текста таблички
+        function drawSignIcon(g, icon, cx, cy, s, color) {
+            g.save();
+            g.fillStyle = color;
+            g.strokeStyle = color;
+            const r = s / 2;
+            if (icon === 'radiation') {
+                // Trefoil: три сектора вокруг центра
+                g.beginPath();
+                g.arc(cx, cy, s * 0.14, 0, Math.PI * 2);
+                g.fill();
+                for (let i = 0; i < 3; i++) {
+                    const a0 = -Math.PI / 2 + i * Math.PI * 2 / 3 - Math.PI / 6;
+                    const a1 = a0 + Math.PI / 3;
+                    g.beginPath();
+                    g.moveTo(cx + Math.cos(a0) * s * 0.24, cy + Math.sin(a0) * s * 0.24);
+                    g.arc(cx, cy, s * 0.52, a0, a1);
+                    g.arc(cx, cy, s * 0.24, a1, a0, true);
+                    g.closePath();
+                    g.fill();
+                }
+            } else if (icon === 'forest') {
+                // Две ели
+                const tree = (tx, sc) => {
+                    g.beginPath();
+                    g.moveTo(tx, cy - r * sc);
+                    g.lineTo(tx - r * 0.42 * sc, cy - r * 0.2 * sc);
+                    g.lineTo(tx + r * 0.42 * sc, cy - r * 0.2 * sc);
+                    g.closePath(); g.fill();
+                    g.beginPath();
+                    g.moveTo(tx, cy - r * 0.5 * sc);
+                    g.lineTo(tx - r * 0.58 * sc, cy + r * 0.5 * sc);
+                    g.lineTo(tx + r * 0.58 * sc, cy + r * 0.5 * sc);
+                    g.closePath(); g.fill();
+                    g.fillRect(tx - r * 0.09 * sc, cy + r * 0.5 * sc, r * 0.18 * sc, r * 0.4 * sc);
+                };
+                tree(cx - r * 0.45, 0.85);
+                tree(cx + r * 0.45, 1.0);
+            } else if (icon === 'mountain') {
+                // Две вершины
+                g.beginPath();
+                g.moveTo(cx - r, cy + r * 0.75);
+                g.lineTo(cx - r * 0.3, cy - r * 0.6);
+                g.lineTo(cx + r * 0.35, cy + r * 0.75);
+                g.closePath(); g.fill();
+                g.beginPath();
+                g.moveTo(cx - r * 0.1, cy + r * 0.75);
+                g.lineTo(cx + r * 0.55, cy - r * 0.15);
+                g.lineTo(cx + r, cy + r * 0.75);
+                g.closePath(); g.fill();
+                // Снежные шапки (вырезаем фоном нельзя — рисуем светлым)
+                g.save();
+                g.fillStyle = 'rgba(255,255,255,0.85)';
+                g.beginPath();
+                g.moveTo(cx - r * 0.3, cy - r * 0.6);
+                g.lineTo(cx - r * 0.12, cy - r * 0.32);
+                g.lineTo(cx - r * 0.3, cy - r * 0.22);
+                g.lineTo(cx - r * 0.46, cy - r * 0.36);
+                g.closePath(); g.fill();
+                g.restore();
+            } else if (icon === 'plants') {
+                // Росток с двумя листьями
+                g.lineWidth = Math.max(1.2, s * 0.1);
+                g.lineCap = 'round';
+                g.beginPath();
+                g.moveTo(cx, cy + r * 0.85);
+                g.quadraticCurveTo(cx, cy, cx, cy - r * 0.45);
+                g.stroke();
+                g.beginPath();
+                g.ellipse(cx - r * 0.42, cy - r * 0.15, r * 0.44, r * 0.22, -0.6, 0, Math.PI * 2);
+                g.fill();
+                g.beginPath();
+                g.ellipse(cx + r * 0.42, cy - r * 0.45, r * 0.44, r * 0.22, 0.6, 0, Math.PI * 2);
+                g.fill();
+            }
+            g.restore();
+        }
+
+        function roundRectPath(g, x, y, w, h, r) {
+            g.beginPath();
+            g.moveTo(x + r, y);
+            g.lineTo(x + w - r, y);
+            g.arcTo(x + w, y, x + w, y + r, r);
+            g.lineTo(x + w, y + h - r);
+            g.arcTo(x + w, y + h, x + w - r, y + h, r);
+            g.lineTo(x + r, y + h);
+            g.arcTo(x, y + h, x, y + h - r, r);
+            g.lineTo(x, y + r);
+            g.arcTo(x, y, x + r, y, r);
+            g.closePath();
+        }
+
+        // Табличка на палке: (px, py) — точка у земли на карте
+        function drawSignOnCanvas(g, px, py, settings) {
+            const label = (settings.label || '').trim() || DEFAULT_SIGN.label;
+            const bg = settings.bgColor || DEFAULT_SIGN.bgColor;
+            const border = settings.borderColor || DEFAULT_SIGN.borderColor;
+            const text = settings.textColor || DEFAULT_SIGN.textColor;
+            const icon = signIconName(settings.icon);
+            g.save();
+            g.font = 'bold 10px sans-serif';
+            const iconSize = 12;
+            const pad = 3;
+            const textW = g.measureText(label).width;
+            const boardW = pad * 2 + iconSize + (label ? 3 + textW : 0);
+            const boardH = iconSize + pad * 2;
+            const stickH = 13;
+            const bx = Math.round(px - boardW / 2);
+            const by = Math.round(py - stickH - boardH);
+            // Палка
+            g.strokeStyle = '#6b4a2b';
+            g.lineWidth = 2.5;
+            g.lineCap = 'round';
+            g.beginPath();
+            g.moveTo(px, py);
+            g.lineTo(px, by + boardH - 1);
+            g.stroke();
+            // Щиток: фон + рамка
+            g.fillStyle = bg;
+            g.strokeStyle = border;
+            g.lineWidth = 2;
+            roundRectPath(g, bx, by, boardW, boardH, 3);
+            g.fill();
+            g.stroke();
+            // Иконка
+            drawSignIcon(g, icon, bx + pad + iconSize / 2, by + boardH / 2, iconSize, text);
+            // Надпись
+            if (label) {
+                g.fillStyle = text;
+                g.textAlign = 'left';
+                g.textBaseline = 'middle';
+                g.fillText(label, bx + pad + iconSize + 3, by + boardH / 2 + 0.5);
+            }
+            g.restore();
+        }
+
+        // Предпросмотр в панели инструмента
+        function updateSignPreview() {
+            const c = document.getElementById('sign-preview');
+            const g = c.getContext('2d');
+            g.clearRect(0, 0, c.width, c.height);
+            drawSignOnCanvas(g, c.width / 2, c.height - 6, getNewSignSettings());
+        }
+
+        function updateSignUI() {
+            const list = document.getElementById('sign-list');
+            const signs = getSigns();
+            list.innerHTML = '';
+            if (signs.length === 0) {
+                list.innerHTML = '<div style="font-size:11px; color:#777;">Табличек пока нет</div>';
+                return;
+            }
+            signs.forEach((sign, i) => {
+                const row = document.createElement('div');
+                row.className = 'adit-row';
+
+                const title = document.createElement('div');
+                title.className = 'adit-row-title';
+                const num = document.createElement('span');
+                num.textContent = `#${i + 1}`;
+                const pos = document.createElement('span');
+                pos.textContent = `X ${Math.round(sign.x)}, Y ${Math.round(sign.y)}`;
+                title.appendChild(num);
+                title.appendChild(pos);
+
+                const input = document.createElement('input');
+                input.type = 'text';
+                input.maxLength = 40;
+                input.value = sign.label || DEFAULT_SIGN.label;
+                input.placeholder = 'Надпись';
+                input.addEventListener('input', () => {
+                    sign.label = input.value.trim();
+                    drawOverlay();
+                });
+
+                const iconSel = document.createElement('select');
+                [['radiation', '☢ Радиация'], ['forest', '🌲 Лес'],
+                 ['mountain', '⛰ Гора'], ['plants', '🌿 Растения']].forEach(([val, name]) => {
+                    const opt = document.createElement('option');
+                    opt.value = val;
+                    opt.textContent = name;
+                    iconSel.appendChild(opt);
+                });
+                iconSel.value = signIconName(sign.icon);
+                iconSel.addEventListener('change', () => {
+                    sign.icon = iconSel.value;
+                    drawOverlay();
+                });
+
+                const colors = document.createElement('div');
+                colors.className = 'sign-colors';
+                const mkColor = (prop, title, fallback) => {
+                    const lab = document.createElement('label');
+                    lab.textContent = title;
+                    const inp = document.createElement('input');
+                    inp.type = 'color';
+                    inp.value = sign[prop] || fallback;
+                    inp.addEventListener('input', () => {
+                        sign[prop] = inp.value;
+                        drawOverlay();
+                    });
+                    lab.appendChild(inp);
+                    return lab;
+                };
+                colors.appendChild(mkColor('bgColor', 'Фон', DEFAULT_SIGN.bgColor));
+                colors.appendChild(mkColor('borderColor', 'Рамка', DEFAULT_SIGN.borderColor));
+                colors.appendChild(mkColor('textColor', 'Текст', DEFAULT_SIGN.textColor));
+
+                const removeBtn = document.createElement('button');
+                removeBtn.textContent = '🗑 Удалить';
+                removeBtn.style.cssText = 'font-size:11px; padding:4px; margin-top:2px;';
+                removeBtn.addEventListener('click', () => {
+                    pushHistory();
+                    mapObjects = mapObjects.filter(o => o !== sign);
+                    updateSignUI();
+                    drawOverlay();
+                    setStatus('🪧 Табличка удалена');
+                });
+
+                row.appendChild(title);
+                row.appendChild(input);
+                row.appendChild(iconSel);
+                row.appendChild(colors);
+                row.appendChild(removeBtn);
+                list.appendChild(row);
+            });
+        }
+
+        ['sign-label', 'sign-icon', 'sign-bg', 'sign-border', 'sign-text'].forEach(id => {
+            document.getElementById(id).addEventListener('input', updateSignPreview);
+        });
+
         ['start-x', 'start-y', 'start-angle'].forEach(id => {
             const el = document.getElementById(id);
             el.addEventListener('focus', beginGesture);
@@ -993,8 +1285,10 @@
             document.getElementById('start-panel').classList.toggle('visible', tool === 'start');
             document.getElementById('forest-panel').classList.toggle('visible', tool === 'forest');
             document.getElementById('adit-panel').classList.toggle('visible', tool === 'adit');
+            document.getElementById('sign-panel').classList.toggle('visible', tool === 'sign');
             if (tool === 'start') updateStartUI();
             if (tool === 'adit') updateAditUI();
+            if (tool === 'sign') { updateSignUI(); updateSignPreview(); }
             drawOverlay();
         }
 
@@ -1129,7 +1423,7 @@
                     eraseForestAt(pos.x, pos.y);
                     isRightDrag = true;
                     drawOverlay();
-                } else if (currentTool === 'tree' || currentTool === 'adit' || currentTool === 'ruin') {
+                } else if (currentTool === 'tree' || currentTool === 'adit' || currentTool === 'ruin' || currentTool === 'sign') {
                     // Удалить один ближайший объект
                     eraseSingleObjectAt(pos.x, pos.y);
                     drawOverlay();
@@ -1175,7 +1469,7 @@
             if (currentTool === 'erase') {
                 eraseAt(pos.x, pos.y);
                 drawOverlay();
-            } else if (currentTool === 'tree' || currentTool === 'adit' || currentTool === 'ruin') {
+            } else if (currentTool === 'tree' || currentTool === 'adit' || currentTool === 'ruin' || currentTool === 'sign') {
                 placeObject(currentTool, pos.x, pos.y);
             } else if (currentTool === 'forest') {
                 paintForest(pos.x, pos.y);
@@ -1336,11 +1630,14 @@
             const angle = type === 'ruin' ? Math.random() * Math.PI * 2 : 0;
             const aditAngle = type === 'adit' ? Math.random() * Math.PI * 2 : 0;
             const obj = { type, x, y, angle, aditAngle };
+            if (type === 'sign') delete obj.aditAngle;
             if (type === 'adit') {
                 obj.label = getNewAditLabel();
                 obj.url = getNewAditUrl();
             }
+            if (type === 'sign') Object.assign(obj, getNewSignSettings());
             mapObjects.push(obj);
+            if (type === 'sign') updateSignUI();
             gestureChanged = true;
             if (type === 'adit') updateAditUI();
             drawOverlay();
@@ -1348,7 +1645,7 @@
 
         function eraseAt(cx, cy) {
             const before = mapObjects.length;
-            let aditRemoved = false;
+            let aditRemoved = false, signRemoved = false;
             mapObjects = mapObjects.filter(obj => {
                 if (obj.type === 'road') {
                     return !obj.points.some(p => Math.hypot(p.x - cx, p.y - cy) < Math.max(brushSize, 15));
@@ -1356,11 +1653,13 @@
                 // Одиночные объекты стираются точным кликом, лес — кистью ниже
                 const keep = Math.hypot(obj.x - cx, obj.y - cy) > 15;
                 if (!keep && obj.type === 'adit') aditRemoved = true;
+                if (!keep && obj.type === 'sign') signRemoved = true;
                 return keep;
             });
             clearForestCircle(cx, cy, brushSize);
             if (mapObjects.length !== before) gestureChanged = true;
             if (mapObjects.length !== before && aditRemoved) updateAditUI();
+            if (mapObjects.length !== before && signRemoved) updateSignUI();
         }
 
         // Ластик леса: стирает только ячейки маски в радиусе кисти
@@ -1375,7 +1674,7 @@
             let closestDist = RADIUS;
             for (let i = 0; i < mapObjects.length; i++) {
                 const obj = mapObjects[i];
-                if (obj.type !== 'adit' && obj.type !== 'ruin') continue;
+                if (obj.type !== 'adit' && obj.type !== 'ruin' && obj.type !== 'sign') continue;
                 const d = Math.hypot(obj.x - x, obj.y - y);
                 if (d < closestDist) {
                     closestDist = d;
@@ -1386,6 +1685,7 @@
                 const removed = mapObjects.splice(closestIdx, 1)[0];
                 gestureChanged = true;
                 if (removed.type === 'adit') updateAditUI();
+                if (removed.type === 'sign') updateSignUI();
             } else {
                 // ближайшая занятая ячейка леса
                 clearNearestForestCell(x, y, RADIUS);
@@ -1567,7 +1867,7 @@
         function nearestObjectAt(x, y, radius) {
             let best = null;
             for (const obj of mapObjects) {
-                if (obj.type !== 'adit' && obj.type !== 'ruin') continue;
+                if (obj.type !== 'adit' && obj.type !== 'ruin' && obj.type !== 'sign') continue;
                 const d = Math.hypot(obj.x - x, obj.y - y);
                 if (d <= radius && (!best || d < best.dist)) best = { obj, dist: d };
             }
@@ -1720,6 +2020,7 @@
                 roadPreviewSig = '';
             }
             if (d.kind === 'object' && d.obj.type === 'adit') updateAditUI();
+            if (d.kind === 'object' && d.obj.type === 'sign') updateSignUI();
             endGesture();
             drawOverlay();
         }
@@ -1882,6 +2183,9 @@
                     ctxOverlay.fillStyle = '#ffe680';
                     ctxOverlay.fillText(label, px, py - 9);
                     ctxOverlay.textBaseline = 'alphabetic';
+                } else if (obj.type === 'sign') {
+                    if (!onScreen(obj.x, obj.y, 120)) continue;
+                    drawSignOnCanvas(ctxOverlay, sx(obj.x), sy(obj.y), obj);
                 } else if (obj.type === 'ruin') {
                     if (!onScreen(obj.x, obj.y)) continue;
                     ctxOverlay.fillStyle = '#aaaaaa';
@@ -2388,6 +2692,7 @@
 
                 currentRoadPoints = [];
                 updateAditUI();
+                updateSignUI();
                 drawOverlay();
                 setStatus(`✅ Загружено ${mapObjects.length} объектов, ${forestCount()} ячеек леса`);
                 updateSettingsInfo();
@@ -2546,7 +2851,7 @@ window.HEIGHTMAP_DETAIL_SETTINGS = {
                 } : null,
                 geo: readGeoLatLng(),
                 objects: mapObjects.map(obj => {
-                    if (obj.type !== 'adit') return obj;
+                    if (obj.type !== 'adit' && obj.type !== 'sign') return obj;
                     const p = pxToLatLng(obj.x, obj.y);
                     return p ? { ...obj, lat: p.lat, lng: p.lng } : obj;
                 })
@@ -2602,6 +2907,7 @@ window.FOREST_DATA = {
             rebuildForestLayer();
             updateStartUI();
             updateAditUI();
+            updateSignUI();
             drawOverlay();
             setStatus("Карта очищена");
         }
