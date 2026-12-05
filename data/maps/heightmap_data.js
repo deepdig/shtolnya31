@@ -5,9 +5,9 @@ window.HEIGHTMAP_SETTINGS = {
     "worldSizeKm": 9,
     "minHeightM": 0,
     "maxHeightM": 2000,
-    "fogMinM": 700,
-    "fogMaxM": 2500,
-    "fogDensity": 0.75,
+    "fogMinM": 500,
+    "fogMaxM": 2800,
+    "fogDensity": 0.85,
     "geo": {
         "topLeft": [
             44.12894170789082,

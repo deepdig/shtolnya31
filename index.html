@@ -349,6 +349,16 @@ function getActualTerrainHeight(x, z) {
     return MIN_HEIGHT_M + value * HEIGHT_RANGE_M;
 }
 
+// Уклон поверхности в точке (градусы): центральная разность высот по высоте
+// карты с шагом в одну ячейку сетки. Используется для раскладки объёмных
+// скал на крутых подъёмах (секция «5b»).
+function getTerrainSlopeDeg(x, z) {
+    const d = TERRAIN_SIZE_M / (SEGMENTS - 1);
+    const gradX = getActualTerrainHeight(x + d, z) - getActualTerrainHeight(x - d, z);
+    const gradZ = getActualTerrainHeight(x, z + d) - getActualTerrainHeight(x, z - d);
+    return Math.atan2(Math.hypot(gradX, gradZ), 2 * d) * 180 / Math.PI;
+}
+
 function loadHeightmap() {
     const img = new Image();
 
@@ -1859,7 +1869,12 @@ const forestState = {
     cellStart: null,
     cellList: null,
     seasonOf: null,       // Float32Array total — базовый коэффициент сезона
-    bareOf: null          // Float32Array total — стабильный порог «голости» 0..1
+    bareOf: null,         // Float32Array total — стабильный порог «голости» 0..1
+    rockMeshes: [],       // InstancedMesh по вариантам формы скалы
+    rockMatrices: null,   // Float32Array rockTotal*16
+    rockVariant: null,    // Int32Array rockTotal — индекс варианта
+    rockTotal: 0,
+    rockColors: null      // Float32Array rockTotal*3 — цвет инстанса (серый обломок)
 };
 
 // Осенне-летняя палитра крон: ржавый → золото → зелёный.
@@ -1893,6 +1908,11 @@ function terrainSeasonColor(t, out) {
     const band = t < 0.30 ? 0 : (t < 0.70 ? 1 : (t < 0.90 ? 2 : 3));
     return out.copy(TERRAIN_AUTUMN_COLORS[band]).lerp(TERRAIN_SUMMER_COLORS[band], forestSeason);
 }
+
+// Порог уклона для раскладки объёмных скал (секция «5b»).
+// Сам ландшафт по крутизне склона не перекрашивается — цвет вершин
+// зависит только от высоты и сезона.
+const ROCK_SLOPE_DEG = 40;
 
 function forestHash01(n) {
     n = Math.imul((n + 1) | 0, 0x9e3779b1);
@@ -2046,6 +2066,46 @@ function rebuildForestInstances(camX, camZ) {
         s.bushes.boundingSphere = null;
     }
 
+    // Скалы: простой перебор всех — их немного (до ROCK_MAX_COUNT), «корзины»
+    // не нужны. Отсечение по радиусу прорисовки — как у леса.
+    if (s.rockTotal > 0) {
+        const rockCounts = new Int32Array(s.rockMeshes.length);
+        const rockArrays = s.rockMeshes.map(mesh => mesh.instanceMatrix.array);
+        const rockColorArrays = s.rockMeshes.map(mesh =>
+            mesh.instanceColor ? mesh.instanceColor.array : null);
+        const rockRadiusSq = rockDrawRadiusM === Infinity
+            ? Infinity
+            : rockDrawRadiusM * rockDrawRadiusM;
+
+        for (let i = 0; i < s.rockTotal; i++) {
+            const src = i * 16;
+            const dx = camX - s.rockMatrices[src + 12];
+            const dz = camZ - s.rockMatrices[src + 14];
+            if (dx * dx + dz * dz > rockRadiusSq) continue;
+
+            const v = s.rockVariant[i];
+            const arr = rockArrays[v];
+            const dst = rockCounts[v] * 16;
+            for (let j = 0; j < 16; j++) arr[dst + j] = s.rockMatrices[src + j];
+
+            // Инстанс-цвет: серый обломок с разбросом
+            if (rockColorArrays[v] && s.rockColors) {
+                const dc = rockCounts[v] * 3;
+                const cArr = rockColorArrays[v];
+                for (let j = 0; j < 3; j++) cArr[dc + j] = s.rockColors[i * 3 + j];
+            }
+            rockCounts[v]++;
+        }
+
+        for (let v = 0; v < s.rockMeshes.length; v++) {
+            const mesh = s.rockMeshes[v];
+            mesh.count = rockCounts[v];
+            mesh.instanceMatrix.needsUpdate = true;
+            if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+            mesh.boundingSphere = null; // сброс кэшированной сферы, как у деревьев
+        }
+    }
+
     s.appliedRadius = forestDrawRadiusM;
     s.lastX = camX;
     s.lastZ = camZ;
@@ -2067,6 +2127,185 @@ function updateForestDraw() {
     if (dx * dx + dz * dz >= FOREST_REBUILD_STEP_M * FOREST_REBUILD_STEP_M) {
         rebuildForestInstances(camera.position.x, camera.position.z);
     }
+}
+
+// ============================================================
+// 5b. СКАЛЫ НА КРУТЫХ СКЛОНАХ
+// ============================================================
+// Разово сканируем ландшафт по сетке и на склонах круче ROCK_SLOPE_DEG
+// раскладываем объёмные скалы. Матрицы уходят в forestState — их отрисовка
+// отсекается по радиусу вместе с лесом в rebuildForestInstances.
+const ROCK_SCAN_STEP_M = 24;   // шаг сканирования рельефа, м
+const ROCK_MAX_COUNT   = 6000; // предел инстансов ради FPS
+const ROCK_VARIANT_COUNT = 4;  // вариантов формы обломка
+
+// Радиус прорисовки скал: дальше они не отправляются на GPU. Вдали скалы
+// превращаются в тёмную «небритую щетину» на склоне — скрываем их и
+// оставляем видимыми только с расстояния ~0.5 км.
+let rockDrawRadiusM = 500;
+
+// Текстура скал: почти светло-серая, итоговый тон задают инстанс-цвета
+// (серый обломок с разбросом) — тот же приём, что у groundDetailTex.
+// Мелкие крапинки и тонкие трещины ломают однотонность граней.
+function createRockTexture() {
+    const c = document.createElement('canvas');
+    c.width = c.height = 512;
+    const ctx = c.getContext('2d');
+
+    ctx.fillStyle = '#eceae5';
+    ctx.fillRect(0, 0, 512, 512);
+
+    const shades = ['#d9d6cf', '#c9c6be', '#f4f2ed', '#bfbcb4', '#e2dfd8', '#d0cdc5'];
+    for (let i = 0; i < 12000; i++) {
+        ctx.fillStyle = shades[(Math.random() * shades.length) | 0];
+        const x = Math.random() * 512;
+        const y = Math.random() * 512;
+        const w = 2 + Math.random() * 6;
+        const h = 1.5 + Math.random() * 4;
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.rotate(Math.random() * Math.PI);
+        ctx.fillRect(-w / 2, -h / 2, w, h);
+        ctx.restore();
+    }
+
+    // Тонкие трещины: тёмные ломаные линии по всей плитке
+    ctx.strokeStyle = 'rgba(96, 90, 82, 0.35)';
+    for (let i = 0; i < 50; i++) {
+        ctx.lineWidth = 0.6 + Math.random() * 1.2;
+        ctx.beginPath();
+        let x = Math.random() * 512;
+        let y = Math.random() * 512;
+        ctx.moveTo(x, y);
+        const segments = 3 + ((Math.random() * 5) | 0);
+        for (let s = 0; s < segments; s++) {
+            x += (Math.random() - 0.5) * 60;
+            y += (Math.random() - 0.5) * 60;
+            ctx.lineTo(x, y);
+        }
+        ctx.stroke();
+    }
+
+    const tex = new THREE.CanvasTexture(c);
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(2, 2);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
+    return tex;
+}
+
+const rockMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    map: createRockTexture(),
+    roughness: 1.0,
+    flatShading: true // гранёная поверхность — вид природного обломка
+});
+
+// Икосаэдр, «расплющенный» детерминированным шумом по направлению вершины:
+// одинаковое направление → одинаковое смещение, оболочка не рвётся.
+function createRockGeometry(seed) {
+    const geo = new THREE.IcosahedronGeometry(1, 1);
+    const pos = geo.attributes.position;
+    const v = new THREE.Vector3();
+    for (let i = 0; i < pos.count; i++) {
+        v.fromBufferAttribute(pos, i);
+        const n = 1 + 0.30 *
+            Math.sin(v.x * 4.7 + seed * 1.3) *
+            Math.sin(v.y * 5.9 + seed * 2.1) *
+            Math.sin(v.z * 3.8 + seed * 0.7);
+        v.multiplyScalar(n);
+        v.y *= 0.72; // сплющиваем: обломок породы, а не шар
+        pos.setXYZ(i, v.x, v.y, v.z);
+    }
+    geo.computeVertexNormals();
+    return geo;
+}
+
+function scatterRocks() {
+    const rockStart = performance.now();
+    const rockRand = mulberry32(0xB0C41);
+    const dummy = new THREE.Object3D();
+    const matrices = [];
+    const variantOf = [];
+    const rockColors = [];
+
+    const steps = Math.floor(TERRAIN_SIZE_M / ROCK_SCAN_STEP_M);
+    for (let gz = 0; gz <= steps; gz++) {
+        for (let gx = 0; gx <= steps; gx++) {
+            // Джиттер, чтобы скалы не вставали идеальной решёткой
+            const x = -HALF_WORLD_M + gx * ROCK_SCAN_STEP_M + (rockRand() - 0.5) * ROCK_SCAN_STEP_M;
+            const z = -HALF_WORLD_M + gz * ROCK_SCAN_STEP_M + (rockRand() - 0.5) * ROCK_SCAN_STEP_M;
+            if (x < -HALF_WORLD_M || x > HALF_WORLD_M || z < -HALF_WORLD_M || z > HALF_WORLD_M) continue;
+
+            const slopeDeg = getTerrainSlopeDeg(x, z);
+            if (slopeDeg < ROCK_SLOPE_DEG) continue;
+
+            // Чем круче склон — тем плотнее скалы; разбавление, чтобы не было «обоев»
+            const steep = THREE.MathUtils.clamp((slopeDeg - ROCK_SLOPE_DEG) / 20, 0, 1);
+            if (rockRand() > 0.12 + 0.50 * steep) continue;
+
+            // Не заслоняем дороги и входы в штольни
+            if (isNearRoad(x, z, 18) || isNearAdit(x, z, 30)) continue;
+            if (variantOf.length >= ROCK_MAX_COUNT) break;
+
+            const y = getActualTerrainHeight(x, z);
+            const scale = 1.2 + rockRand() * 2.6 + steep * 1.5;
+
+            dummy.position.set(x, y - scale * 0.25, z); // посадка: низ уходит в склон
+            dummy.rotation.set(
+                (rockRand() - 0.5) * 0.4,
+                rockRand() * Math.PI * 2,
+                (rockRand() - 0.5) * 0.4
+            );
+            dummy.scale.set(
+                scale * (0.8 + rockRand() * 0.4),
+                scale * (0.6 + rockRand() * 0.5),
+                scale * (0.8 + rockRand() * 0.4)
+            );
+            dummy.updateMatrix();
+            dummy.matrix.toArray(matrices, matrices.length);
+            variantOf.push(Math.floor(rockRand() * ROCK_VARIANT_COUNT));
+
+            // Серый обломок с небольшим разбросом светлоты и оттенка,
+            // чтобы камни не выглядели отлитыми из одной формы
+            const rc = new THREE.Color().setHSL(
+                0.08 + rockRand() * 0.04,
+                0.05 + rockRand() * 0.05,
+                0.50 + rockRand() * 0.16
+            );
+            rockColors.push(rc.r, rc.g, rc.b);
+        }
+    }
+
+    // InstancedMesh на каждый вариант формы
+    const variantTotals = new Int32Array(ROCK_VARIANT_COUNT);
+    for (let i = 0; i < variantOf.length; i++) variantTotals[variantOf[i]]++;
+
+    const meshes = [];
+    for (let v = 0; v < ROCK_VARIANT_COUNT; v++) {
+        const mesh = new THREE.InstancedMesh(
+            createRockGeometry(v + 1), rockMat, Math.max(1, variantTotals[v])
+        );
+        // Тень у скал не отбрасываем: издалека они выглядят как тёмные
+        // «кляксы» под камнями, а инстансов тысячи — экономим и shadow-карту.
+        mesh.castShadow = false;
+        mesh.receiveShadow = true;
+        mesh.count = 0;
+        // Выделяем буфер инстанс-цветов: значения заполнит rebuildForestInstances
+        mesh.setColorAt(0, new THREE.Color(0xffffff));
+        meshes.push(mesh);
+    }
+
+    const total = variantOf.length;
+    console.log(`[Rocks] Расложено ${total} скал на склонах >= ${ROCK_SLOPE_DEG}° за ${(performance.now() - rockStart).toFixed(1)} мс`);
+
+    return {
+        meshes,
+        matrices: new Float32Array(matrices),
+        variants: new Int32Array(variantOf),
+        colors: new Float32Array(rockColors),
+        total
+    };
 }
 
 function loadMapObjects() {
@@ -2317,6 +2556,15 @@ function loadMapObjects() {
     forestState.lastX = NaN;
     forestState.lastZ = NaN;
     forestState.built = true;
+
+    // 6. Скалы на склонах круче ROCK_SLOPE_DEG (дороги и террасы уже готовы)
+    const rockData = scatterRocks();
+    forestState.rockMeshes = rockData.meshes;
+    forestState.rockMatrices = rockData.matrices;
+    forestState.rockVariant = rockData.variants;
+    forestState.rockTotal = rockData.total;
+    forestState.rockColors = rockData.colors;
+    rockData.meshes.forEach(mesh => scene.add(mesh));
 
     // Раскладываем сезонные цвета до первой отправки инстансов на GPU
     applyForestSeason();
