@@ -1076,6 +1076,217 @@ function createFogClouds() {
 }
 
 // ============================================================
+// 5a. КОЛЛИЗИИ (ДЕРЕВЬЯ, СКАЛЫ, РУИНЫ, ТАБЛИЧКИ, КОЛОННЫ ШТОЛЕН)
+// ============================================================
+// Игрок — вертикальный цилиндр радиуса PLAYER_RADIUS. Три вида коллайдеров:
+//   • Круги — стволы деревьев, скалы, таблички, колонны штолен. Их десятки
+//     тысяч, поэтому они разложены по однородной сетке (CSR): ячейка
+//     COLL_CELL_M, каждый круг вставлен во все ячейки, которые накрывает.
+//     Запрос смотрит 3×3 ячейки вокруг игрока. Радиус скал ограничен
+//     COLL_CELL_M — тогда препятствия вне соседей 3×3 заведомо дальше
+//     COLL_CELL_M и с игроком пересекаться не могут.
+//   • ОBB (повёрнутые прямоугольники) — руины: их мало, перебор в лоб.
+// Цена кадра: сотни проверок расстояний — микросекунды; GPU не затрагивается.
+
+const PLAYER_RADIUS = 0.45;
+const COLL_CELL_M   = 12;
+
+const coll = {
+    x: [], z: [], r: [],      // пул кругов (после buildCollisionGrid — типизированные массивы)
+    boxes: [],                // OBB руин: { x, z, hx, hz, cos, sin, rc }
+    cols: 0,                  // размер сетки по каждой оси
+    cellStart: null,          // Int32Array cellCount+1 —CSR-сетка
+    cellList: null,           // Int32Array — индексы препятствий
+    stamp: null,              // Int32Array — дедупликация при запросе
+    queryId: 0
+};
+
+function collAddCircle(x, z, r) {
+    coll.x.push(x); coll.z.push(z); coll.r.push(r);
+}
+
+function collAddBox(x, z, hx, hz, angle) {
+    coll.boxes.push({
+        x, z, hx, hz,
+        cos: Math.cos(angle), sin: Math.sin(angle),
+        rc: Math.hypot(hx, hz)
+    });
+}
+
+function collCellIndex(coord) {
+    const c = Math.floor((coord + HALF_WORLD_M) / COLL_CELL_M);
+    return c < 0 ? 0 : (c >= coll.cols ? coll.cols - 1 : c);
+}
+
+// Сборка CSR-сетки после того, как все круги собраны в coll.x/z/r
+function buildCollisionGrid() {
+    const cols = Math.ceil(TERRAIN_SIZE_M / COLL_CELL_M);
+    coll.cols = cols;
+
+    const n = coll.x.length;
+    const cellCount = cols * cols;
+    const starts = new Int32Array(cellCount + 1);
+
+    // 1) Считаем, сколько ячеек накрывает каждый круг
+    const ranges = new Int32Array(n * 4); // [cx0, cx1, cz0, cz1]
+    for (let i = 0; i < n; i++) {
+        const r = Math.min(coll.r[i], COLL_CELL_M);
+        const cx0 = collCellIndex(coll.x[i] - r), cx1 = collCellIndex(coll.x[i] + r);
+        const cz0 = collCellIndex(coll.z[i] - r), cz1 = collCellIndex(coll.z[i] + r);
+        ranges[i * 4] = cx0; ranges[i * 4 + 1] = cx1;
+        ranges[i * 4 + 2] = cz0; ranges[i * 4 + 3] = cz1;
+        for (let cz = cz0; cz <= cz1; cz++) {
+            for (let cx = cx0; cx <= cx1; cx++) {
+                starts[cz * cols + cx + 1]++;
+            }
+        }
+    }
+    for (let c = 0; c < cellCount; c++) starts[c + 1] += starts[c];
+
+    // 2) Раскладываем индексы препятствий по ячейкам
+    const list = new Int32Array(starts[cellCount]);
+    const cursor = starts.slice(0, cellCount);
+    for (let i = 0; i < n; i++) {
+        for (let cz = ranges[i * 4 + 2]; cz <= ranges[i * 4 + 3]; cz++) {
+            for (let cx = ranges[i * 4]; cx <= ranges[i * 4 + 1]; cx++) {
+                list[cursor[cz * cols + cx]++] = i;
+            }
+        }
+    }
+
+    coll.cellStart = starts;
+    coll.cellList  = list;
+    coll.stamp     = new Int32Array(n);
+
+    // Пул кругов → типизированные массивы (экономия памяти)
+    coll.x = Float32Array.from(coll.x);
+    coll.z = Float32Array.from(coll.z);
+    coll.r = Float32Array.from(coll.r);
+}
+
+// Радиусы стволов у основания по вариантам бука (средний baseRadius × radiusScale
+// из createBeechVariant), с запасом на корневой расширитель
+const TRUNK_COLL_R = [0.86, 0.60, 0.43];
+
+// Собирает круги деревьев и скал из уже построенных матриц инстансов
+function collectForestCollisions() {
+    const s = forestState;
+    const m = s.matrices;
+    for (let i = 0; i < s.total; i++) {
+        const src = i * 16;
+        // Длина нулевой колонки матрицы = масштаб по XZ (наклоны tiny)
+        const sxz = Math.hypot(m[src], m[src + 1], m[src + 2]);
+        collAddCircle(m[src + 12], m[src + 14], TRUNK_COLL_R[s.variantOf[i]] * sxz * 1.2);
+    }
+
+    const rm = s.rockMatrices;
+    for (let i = 0; i < s.rockTotal; i++) {
+        const src = i * 16;
+        const sx = Math.hypot(rm[src],     rm[src + 1], rm[src + 2]);
+        const sz = Math.hypot(rm[src + 8], rm[src + 9], rm[src + 10]);
+        collAddCircle(rm[src + 12], rm[src + 14], Math.min(Math.max(sx, sz) * 1.2, COLL_CELL_M));
+    }
+}
+
+const _collOut = { x: 0, z: 0 };
+
+// Одна итерация: выталкивает игрока из всех коллайдеров, пересекающих
+// текущую позицию. Возвращает true, если хоть одно выталкивание было
+// (значит, нужна ещё итерация — выталкивание могло занести в соседний объект).
+function resolveCollidersOnce(px, pz, pr) {
+    let moved = false;
+
+    // 1. Круги из сетки: деревья, скалы, таблички, колонны штолен
+    if (coll.cellStart) {
+        const cols  = coll.cols;
+        const cx = collCellIndex(px);
+        const cz = collCellIndex(pz);
+        const stamp = coll.stamp;
+        const id = ++coll.queryId;
+
+        for (let oz = -1; oz <= 1; oz++) {
+            const zc = cz + oz;
+            if (zc < 0 || zc >= cols) continue;
+            for (let ox = -1; ox <= 1; ox++) {
+                const xc = cx + ox;
+                if (xc < 0 || xc >= cols) continue;
+                const c = zc * cols + xc;
+                for (let k = coll.cellStart[c], e = coll.cellStart[c + 1]; k < e; k++) {
+                    const i = coll.cellList[k];
+                    if (stamp[i] === id) continue;
+                    stamp[i] = id;
+
+                    const dx = px - coll.x[i];
+                    const dz = pz - coll.z[i];
+                    const minD = coll.r[i] + pr;
+                    const d2 = dx * dx + dz * dz;
+                    if (d2 >= minD * minD) continue;
+
+                    moved = true;
+                    if (d2 > 1e-9) {
+                        const d = Math.sqrt(d2);
+                        px = coll.x[i] + (dx / d) * minD;
+                        pz = coll.z[i] + (dz / d) * minD;
+                    } else {
+                        px = coll.x[i] + minD; // вырожденный случай: игрок в центре круга
+                    }
+                }
+            }
+        }
+    }
+
+    // 2. Руины (OBB) — их мало, перебор в лоб с ранним отсечением
+    for (let i = 0; i < coll.boxes.length; i++) {
+        const b = coll.boxes[i];
+        const dx = px - b.x, dz = pz - b.z;
+        const rb = b.rc + pr;
+        if (dx * dx + dz * dz > rb * rb) continue;
+
+        // В локальную систему блока (поворот вокруг OY на угол)
+        let lx = dx * b.cos - dz * b.sin;
+        let lz = dx * b.sin + dz * b.cos;
+
+        const cx = Math.max(-b.hx, Math.min(b.hx, lx));
+        const cz = Math.max(-b.hz, Math.min(b.hz, lz));
+        const ox = lx - cx, oz = lz - cz;
+        const d2 = ox * ox + oz * oz;
+
+        if (d2 > 1e-9) {
+            if (d2 >= pr * pr) continue;
+            const d = Math.sqrt(d2);
+            lx = cx + (ox / d) * pr;
+            lz = cz + (oz / d) * pr;
+        } else {
+            // Внутри блока — выталкиваем по ближайшей грани
+            const ex = b.hx - Math.abs(lx);
+            const ez = b.hz - Math.abs(lz);
+            if (ex < ez) lx = (lx >= 0 ? 1 : -1) * (b.hx + pr);
+            else        lz = (lz >= 0 ? 1 : -1) * (b.hz + pr);
+        }
+        moved = true;
+
+        px = b.x + lx * b.cos + lz * b.sin;
+        pz = b.z - lx * b.sin + lz * b.cos;
+    }
+
+    _collOut.x = px;
+    _collOut.z = pz;
+    return moved;
+}
+
+// Выталкивает игрока из коллайдеров (слайд вдоль поверхности, без упругости).
+// До 3 итераций: выталкивание из одного объекта может занести в соседний.
+// В обычном случае (нет пересечений) — одна итерация за микросекунды.
+function pushPlayerOutOfColliders(px, pz, pr) {
+    for (let iter = 0; iter < 3; iter++) {
+        if (!resolveCollidersOnce(px, pz, pr)) break;
+        px = _collOut.x;
+        pz = _collOut.z;
+    }
+    return _collOut;
+}
+
+// ============================================================
 // 6. ШТОЛЬНИ
 // ============================================================
 const allMineGroups = [];
@@ -1179,6 +1390,13 @@ function createAdit(x, y, z, editorAngle, label = 'ШТОЛЬНЯ', url = MINE_P
     aditHitboxes.push(hitbox);
     allMineGroups.push(group);
     scene.add(group);
+
+    // Коллизия входных колонн: мировые координаты колонн ±3 локально по X
+    group.updateMatrixWorld(true);
+    for (const sideX of [-3, 3]) {
+        const wp = new THREE.Vector3(sideX, 0, 0).applyMatrix4(group.matrixWorld);
+        collAddCircle(wp.x, wp.z, 1.5); // ≈ половина диагонали колонны 2×2.5
+    }
 
     radZones.push({
         x: x + Math.cos(editorAngle) * 5,
@@ -2384,6 +2602,7 @@ function loadMapObjects() {
         else if (obj.type === 'sign') {
             const wy = getActualTerrainHeight(wx, wz);
             createInfoSign(wx, wy, wz, obj);
+            collAddCircle(wx, wz, 0.8); // палка + щиток шириной до 2.4 м
         }
     });
 
@@ -2486,16 +2705,20 @@ function loadMapObjects() {
         const sx = 5 + Math.random() * 10;
         const sy = 5 + Math.random() * 10;
         const sz = 5 + Math.random() * 10;
+        const ruinAngle = obj.angle !== undefined ? obj.angle : Math.random() * Math.PI * 2;
         dummy.position.set(wx, wy + sy / 2 - 0.5, wz);
         dummy.rotation.set(
             (Math.random() - 0.5) * 0.3,
-            obj.angle || Math.random() * Math.PI * 2,
+            ruinAngle,
             (Math.random() - 0.5) * 0.3
         );
         dummy.scale.set(sx, sy, sz);
         dummy.updateMatrix();
         ruins.setMatrixAt(rIdx, dummy.matrix);
         rIdx++;
+
+        // Коллизия: повёрнутый прямоугольник по осям блока (с запасом 0.25 м)
+        collAddBox(wx, wz, sx / 2 + 0.25, sz / 2 + 0.25, ruinAngle);
 
         if (Math.random() < 0.3) {
             radZones.push({ x: wx, z: wz, radius: 30 + Math.random() * 30 });
@@ -2580,6 +2803,11 @@ function loadMapObjects() {
 
     ruins.castShadow = true;  ruins.receiveShadow = true;
     scene.add(ruins);
+
+    // Коллайдеры: деревья и скалы → однородная сетка (строится один раз)
+    collectForestCollisions();
+    buildCollisionGrid();
+    console.log(`[Collisions] ${coll.x.length} кругов (деревья/скалы/таблички/колонны), ${coll.boxes.length} OBB (руины)`);
 
     createFogClouds();
     finishLoading();
@@ -2897,6 +3125,14 @@ function animate() {
         if (Math.abs(camera.position.x) > BOUNDARY_M || Math.abs(camera.position.z) > BOUNDARY_M) {
             camera.position.x = Math.max(-BOUNDARY_M, Math.min(BOUNDARY_M, camera.position.x));
             camera.position.z = Math.max(-BOUNDARY_M, Math.min(BOUNDARY_M, camera.position.z));
+        }
+
+        // Коллизии с объектами: деревья, скалы, руины, таблички, колонны штолен.
+        // В полёте отключены — игрок пролетает поверх всего.
+        if (!flying) {
+            const cp = pushPlayerOutOfColliders(camera.position.x, camera.position.z, PLAYER_RADIUS);
+            camera.position.x = cp.x;
+            camera.position.z = cp.z;
         }
 
         // Проверка земли
