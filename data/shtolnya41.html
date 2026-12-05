@@ -998,7 +998,8 @@
     rectWood:          { shape: "rect",        support: "wood" },
     trapezoidConcrete: { shape: "trapezoid",   support: "concrete" },
     rock:              { shape: "rock",        support: "none" },
-    stoneBlocks:       { shape: "stoneBlocks", support: "none" }
+    stoneBlocks:       { shape: "stoneBlocks", support: "none" },
+    roughStone:        { shape: "roughStone",  support: "none" }
   };
 
   function tunnelShapeOf(t) {
@@ -1033,8 +1034,9 @@
     var support = tunnelSupportOf(t);
     var bevel = (tunnelFrameOf(t) === "bevel");        // скошенные верхние углы
     var straight = (shape !== "trapezoid");            // стенки вертикальны
-    // У камней-блоков плиты выступают в выработку — крепь отодвигаем от стены.
-    var inset = (shape === "stoneBlocks") ? 0.22 : 0.04;
+    // У кладки (камни-блоки и бутовая кладка) камни выступают в выработку —
+    // крепь отодвигаем от стены.
+    var inset = (shape === "stoneBlocks" || shape === "roughStone") ? 0.22 : 0.04;
 
     if (support === "wood") {
       // Деревянные крепи: стойки по стенам, верхняки, продольные затяжки, раскосы.
@@ -1173,7 +1175,13 @@
 
     if (shape === "stoneBlocks") {
       // Вся выработка выложена камнями-блоками (как завал, но по всей длине).
-      addStoneBlocks(t, ty, floorW);
+      addStoneBlocks(t, ty, floorW, false);
+    }
+
+    if (shape === "roughStone") {
+      // Та же кладка по всей длине, но из неровных камней — как камни завала
+      // в тупике у туннелей типа «неровная порода».
+      addStoneBlocks(t, ty, floorW, true);
     }
 
     if (shape === "rock") {
@@ -1187,11 +1195,13 @@
     }
   }
 
-  // Стены, потолок и пол выработки из камней-блоков: плиты лепятся на каждую
-  // открытую грань воксельного основания, которая образует поверхность этой
-  // выработки. Вырезанный проход шире номинальной ширины и смещён от оси,
+  // Стены, потолок и пол выработки из камней: на каждую открытую грань
+  // воксельного основания, которая образует поверхность этой выработки,
+  // лепится кладка. rough=false — ровные плиты («камни-блоки»),
+  // rough=true — неровные бутовые камни как в завале («бутовая кладка»).
+  // Вырезанный проход шире номинальной ширины и смещён от оси,
   // поэтому габарит кладки меряется по сетке, а не берётся из floorWidth.
-  function addStoneBlocks(t, ty, floorW) {
+  function addStoneBlocks(t, ty, floorW, rough) {
     var dx = t.to[0] - t.from[0], dz = t.to[1] - t.from[1];
     var len = Math.sqrt(dx * dx + dz * dz);
     if (len < 1.2) return;
@@ -1254,11 +1264,53 @@
       return isOwnFace(fx, fz, y);
     }
 
-    // Четыре плиты внахлёст на квадратный метр открытой грани.
+    // Кладка на квадратный метр открытой грани.
     // nrm — нормаль грани наружу (в выработку), g — горизонтальная ось вдоль
     // грани, v — вторая ось вдоль грани (вертикаль у стен, Z у потолка/пола).
     function coverFace(fx, fy, fz, nx, ny, nz, gx, gy, gz) {
       var vx = 0, vy = ny === 0 ? 1 : 0, vz = ny === 0 ? 0 : 1;
+      if (rough) {
+        // Бутовка: неровные камни произвольного размера и ориентации,
+        // как камни завала в тупике — случайный поворот, наклон и выступание.
+        // Камни кладутся с нахлёстом (шаг меньше размера), чтобы между ними
+        // не оставалось «проплешин» сквозь основание.
+        for (var ri2 = 0; ri2 < 4; ri2++) {
+          for (var rj = 0; rj < 3; rj++) {
+            var rn = n + ri2 * 13 + rj * 7;
+            var rh1 = hash3(rn, Math.round(fx * 10), Math.round(fz * 10), 151);
+            var rh2 = hash3(rn, Math.round(fy * 10), Math.round(fz * 10), 157);
+            var rh3 = hash3(rn, Math.round(fx * 10), Math.round(fy * 10), 163);
+            var rh4 = hash3(rn, Math.round(fz * 10), Math.round(fy * 10), 167);
+            var rh5 = hash3(rn, Math.round(fx * 10) + Math.round(fz * 10), Math.round(fy * 10), 173);
+            var rTone = 0.19 + rh5 * 0.16;
+            var rSize = 0.44 + rh3 * 0.26;          // камень в плоскости грани
+            var rThick = 0.28 + rh2 * 0.18;         // толщина камня (в грань)
+            var rOut = 0.03 + rh1 * 0.13;          // выступание из основания
+            var rOff = rOut - rThick * 0.5;         // центр глубже в основание
+            var rU = (ri2 - 1.5) * 0.27 + (rh1 - 0.5) * 0.12;
+            var rV = (rj - 1) * 0.35 + (rh2 - 0.5) * 0.12;
+            var rAng = (rh3 - 0.5) * 1.7;           // поворот камня в плоскости грани
+            var rCa = Math.cos(rAng), rSa = Math.sin(rAng);
+            var rTl1 = (rh2 - 0.5) * 0.5;           // наклон первой оси к нормали
+            var rTl2 = (rh4 - 0.5) * 0.4;           // наклон нормали в плоскость грани
+            var rTl3 = (rh1 - 0.5) * 0.4;
+            addPropBox(
+              fx + nx * rOff + gx * rU + vx * rV,
+              fy + ny * rOff + gy * rU + vy * rV,
+              fz + nz * rOff + gz * rU + vz * rV,
+              rSize, rSize * (0.8 + rh4 * 0.5), rThick,
+              [gx * rCa + vx * rSa + nx * rTl1,
+               gy * rCa + vy * rSa + ny * rTl1,
+               gz * rCa + vz * rSa + nz * rTl1],
+              [nx + gx * rTl2 + vx * rTl3,
+               ny + gy * rTl2 + vy * rTl3,
+               nz + gz * rTl2 + vz * rTl3],
+              rTone * 1.05, rTone * 0.94, rTone * 0.78);
+            n++;
+          }
+        }
+        return;
+      }
       for (var i = 0; i < 2; i++) {
         for (var j = 0; j < 2; j++) {
           var h1 = hash3(n + i * 31 + j * 7, Math.round(fx * 10), Math.round(fz * 10), 151);
@@ -1538,7 +1590,7 @@
     for (var rk = 0; rk < cfg.tunnels.length; rk++) {
       var rt = cfg.tunnels[rk];
       var rtt = tunnelShapeOf(rt);
-      if (rtt !== "rock" && rtt !== "stoneBlocks") continue;
+      if (rtt !== "rock" && rtt !== "stoneBlocks" && rtt !== "roughStone") continue;
       var rst = cfg.world.tunnelStyles[rt.style || "main"] || { floorWidth: 2.2 };
       markRockWalls(rt, levelY[rt.level], rst.floorWidth);
     }

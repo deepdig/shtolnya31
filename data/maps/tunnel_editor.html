@@ -215,7 +215,9 @@
     { id: 'rock', n: 3, label: 'Неровная порода',
       hint: 'рваные стены, завал в тупике' },
     { id: 'stoneBlocks', n: 4, label: 'Камни-блоки',
-      hint: 'стены, потолок и пол из выступающих блоков' }
+      hint: 'стены, потолок и пол из выступающих блоков' },
+    { id: 'roughStone', n: 5, label: 'Бутовая кладка',
+      hint: 'как камни-блоки, но стены из неровных камней, как завал' }
   ];
   var SUPPORT_TYPES = [
     { id: 'none', label: 'Без крепи', hint: 'голая выработка' },
@@ -241,7 +243,8 @@
     rectWood:          { shape: 'rect',        support: 'wood' },
     trapezoidConcrete: { shape: 'trapezoid',   support: 'concrete' },
     rock:              { shape: 'rock',        support: 'none' },
-    stoneBlocks:       { shape: 'stoneBlocks', support: 'none' }
+    stoneBlocks:       { shape: 'stoneBlocks', support: 'none' },
+    roughStone:        { shape: 'roughStone',  support: 'none' }
   };
   function tunnelShapeOf(t) {
     var id = (t && t.type) || 'concrete';
@@ -264,7 +267,8 @@
     rect: 'rgba(105,140,180,0.62)',
     trapezoid: 'rgba(90,140,90,0.62)',
     rock: 'rgba(145,112,82,0.68)',
-    stoneBlocks: 'rgba(150,124,96,0.68)'
+    stoneBlocks: 'rgba(150,124,96,0.68)',
+    roughStone: 'rgba(134,116,98,0.68)'
   };
   var SUPPORT_COLORS = {
     wood: 'rgba(240,205,140,0.85)',
@@ -589,6 +593,45 @@
               ctx.lineTo(bx0 + nrmX * (halfPx + 1) * bsd, by0 + nrmY * (halfPx + 1) * bsd);
               ctx.stroke();
             }
+          }
+        }
+      }
+
+      // Бутовая кладка: неровные камни вдоль обеих кромок — как вид сверху
+      // на камни завала в тупике у туннелей типа «неровная порода».
+      if (shape === 'roughStone') {
+        var rsStep = 0.5 * view.scale;
+        if (rsStep > 3.5) {
+          var rsSeed = Math.round(t.from[0] * 31 + t.from[1] * 17 + t.to[0] * 13 + t.to[1] * 7);
+          var rsI = 0;
+          for (var rs = rsStep * 0.5; rs < slen - 1; rs += rsStep) {
+            for (var rsd = -1; rsd <= 1; rsd += 2) {
+              var rh1 = hash01(rsSeed, rsI * 2 + (rsd + 1) / 2, 83);
+              var rh2 = hash01(rsSeed, rsI * 2 + (rsd + 1) / 2, 89);
+              var rh3 = hash01(rsSeed, rsI * 2 + (rsd + 1) / 2, 97);
+              var rsJit = (rh2 - 0.5) * rsStep * 0.5;
+              var rsX = a.x + dxs * ((rs + rsJit) / slen);
+              var rsY = a.y + dys * ((rs + rsJit) / slen);
+              var rsOff = halfPx - 1.5 - rh1 * 2.5;          // камни чуть у кромки
+              var rsCX = rsX + nrmX * rsOff * rsd, rsCY = rsY + nrmY * rsOff * rsd;
+              var rsR = Math.min(rsStep * 0.45, 3.6) * (0.65 + rh3 * 0.55);
+              ctx.save();
+              ctx.translate(rsCX, rsCY);
+              ctx.rotate((rh1 - 0.5) * 2.4);                 // случайный поворот
+              ctx.fillStyle = 'rgba(146,124,102,0.9)';
+              ctx.strokeStyle = 'rgba(84,68,52,0.9)';
+              ctx.lineWidth = 1;
+              ctx.beginPath();                               // неровный четырёхугольник
+              ctx.moveTo(-rsR, -rsR * (0.7 + rh2 * 0.5));
+              ctx.lineTo(rsR * (0.8 + rh3 * 0.4), -rsR * 0.8);
+              ctx.lineTo(rsR, rsR * (0.6 + rh1 * 0.5));
+              ctx.lineTo(-rsR * (0.7 + rh3 * 0.4), rsR);
+              ctx.closePath();
+              ctx.fill();
+              ctx.stroke();
+              ctx.restore();
+            }
+            rsI++;
           }
         }
       }

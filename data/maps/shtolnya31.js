@@ -228,7 +228,7 @@ window.DUNGEON_CONFIG = {
         61,
         8
       ],
-      "type": "stoneBlocks",
+      "type": "roughStone",
       "support": "concrete",
       "frame": "bevel"
     },
@@ -349,7 +349,7 @@ window.DUNGEON_CONFIG = {
         76,
         124
       ],
-      "type": "rock",
+      "type": "roughStone",
       "support": "wood",
       "frame": "bevel"
     },
@@ -373,7 +373,7 @@ window.DUNGEON_CONFIG = {
       "id": "t14",
       "level": 0,
       "style": "branch",
-      "type": "stoneBlocks",
+      "type": "roughStone",
       "rails": false,
       "from": [
         59,
@@ -382,7 +382,9 @@ window.DUNGEON_CONFIG = {
       "to": [
         41,
         114
-      ]
+      ],
+      "support": "none",
+      "frame": "bevel"
     },
     {
       "id": "t15",
@@ -405,7 +407,7 @@ window.DUNGEON_CONFIG = {
       "id": "t16",
       "level": 0,
       "style": "main",
-      "type": "stoneBlocks",
+      "type": "roughStone",
       "rails": false,
       "from": [
         48,
@@ -414,13 +416,15 @@ window.DUNGEON_CONFIG = {
       "to": [
         48,
         104
-      ]
+      ],
+      "support": "none",
+      "frame": "bevel"
     },
     {
       "id": "t17",
       "level": 0,
       "style": "main",
-      "type": "stoneBlocks",
+      "type": "roughStone",
       "rails": false,
       "from": [
         48,
@@ -429,7 +433,9 @@ window.DUNGEON_CONFIG = {
       "to": [
         28,
         104
-      ]
+      ],
+      "support": "wood",
+      "frame": "bevel"
     }
   ],
   "junctions": [
@@ -812,6 +818,26 @@ window.DUNGEON_CONFIG = {
         124.5
       ],
       "yaw": 0,
+      "ore": false
+    },
+    {
+      "id": "c13",
+      "level": 0,
+      "at": [
+        61,
+        65
+      ],
+      "yaw": 1.6,
+      "ore": false
+    },
+    {
+      "id": "c14",
+      "level": 0,
+      "at": [
+        61.5,
+        9.5
+      ],
+      "yaw": 1.5,
       "ore": false
     }
   ],
