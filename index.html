@@ -27,7 +27,7 @@
         <div id="instructions">
             <h2>Бештау.</h2>
             <p>Нажмите, чтобы начать</p>
-            <p>W, A, S, D - движение<br>Shift - бег<br>Space - прыжок<br>Мышь - осмотр</p>
+            <p>W, A, S, D - движение<br>Shift - бег<br>Space - прыжок (двойное нажатие + удержание — полёт)<br>E / Q - подъём / спуск в полёте<br>Мышь - осмотр</p>
         </div>
     </div>
     <div id="info">
@@ -335,9 +335,16 @@ function getActualTerrainHeight(x, z) {
     const h01 = heightPixelValue((y1 * SEGMENTS + x0) * 4);
     const h11 = heightPixelValue((y1 * SEGMENTS + x1) * 4);
 
-    const top    = h00 * (1 - tx) + h10 * tx;
-    const bottom = h01 * (1 - tx) + h11 * tx;
-    const value = top * (1 - ty) + bottom * ty;
+    // Интерполяция точно по треугольникам сетки PlaneGeometry (каждый квад разбит
+    // на два треугольника с диагональю (x0,y1)-(x1,y0)): GPU интерполирует по
+    // треугольнику, а билинейная интерполяция на крутых склонах «висит» над
+    // поверхностью mesh — из-за этого таблички и деревья парили в воздухе.
+    let value;
+    if (tx + ty <= 1) {
+        value = h00 * (1 - tx - ty) + h10 * tx + h01 * ty;
+    } else {
+        value = h01 * (1 - tx) + h10 * (1 - ty) + h11 * (tx + ty - 1);
+    }
 
     return MIN_HEIGHT_M + value * HEIGHT_RANGE_M;
 }
@@ -1641,10 +1648,10 @@ const TERRACE_FLAT_R  = 18.0; // Ширина ровной полки под д�
 const TERRACE_BLEND_R = 45.0; // Ширина плавного откоса
 let isTerraceReady = false;
 
-// Перехватываем getActualTerrainHeight, чтобы игрок не проваливался в насыпь и террасу
-const _baseTerrainHeight = getActualTerrainHeight;
-getActualTerrainHeight = function(wx, wz) {
-    const rawY = _baseTerrainHeight(wx, wz);
+// Единая функция террасирования: используется и для деформации ландшафта (carveRoadTerraces),
+// и для запросов высоты объектами/игроком — гарантирует, что таблички, деревья
+// и игрок стоят точно на видимой поверхности.
+function terraceHeightAt(wx, wz, rawY) {
     if (!isTerraceReady || allRoadPoints.length < 2) return rawY;
 
     let minDistSq = Infinity;
@@ -1685,21 +1692,41 @@ getActualTerrainHeight = function(wx, wz) {
     if (minDistSq >= blendSq) return rawY;
 
     const dist = Math.sqrt(minDistSq);
-    const groundTerraceY = roadY;
+    if (dist <= TERRACE_FLAT_R) return roadY;
 
-    // 1. Проезжая часть (до 4.5 м от оси дороги)
-    if (dist <= 4.5) {
-        return roadY;
-    }
-    // 2. Обочина и насыпь (от 4.5 до 18 м)
-    if (dist <= TERRACE_FLAT_R) {
-        const t = (dist - 4.5) / (TERRACE_FLAT_R - 4.5);
-        return THREE.MathUtils.lerp(roadY, groundTerraceY, t);
-    }
-    // 3. Боковой откос (от 18 до 45 м)
+    // Боковой откос (от 18 до 45 м)
     const t = (dist - TERRACE_FLAT_R) / (TERRACE_BLEND_R - TERRACE_FLAT_R);
     const smoothT = t * t * (3 - 2 * t);
-    return THREE.MathUtils.lerp(groundTerraceY, rawY, smoothT);
+    return THREE.MathUtils.lerp(roadY, rawY, smoothT);
+}
+
+// После терасирования дорог высота объектов берётся из реально деформированной
+// сетки ландшафта (та же треугольная интерполяция, что и на GPU). Аналитическая
+// формула террас на сетке 17.6 м/ячейка расходится с поверхностью mesh на метры —
+// именно из-за этого таблички «парили» у дорог.
+let deformedHeightGrid = null;
+
+function sampleDeformedHeight(x, z) {
+    const u = Math.max(0, Math.min(1, (x / TERRAIN_SIZE_M) + 0.5));
+    const v = Math.max(0, Math.min(1, (z / TERRAIN_SIZE_M) + 0.5));
+    const px = u * (SEGMENTS - 1);
+    const py = v * (SEGMENTS - 1);
+    const x0 = Math.floor(px), x1 = Math.min(SEGMENTS - 1, x0 + 1);
+    const y0 = Math.floor(py), y1 = Math.min(SEGMENTS - 1, y0 + 1);
+    const tx = px - x0, ty = py - y0;
+    const h00 = deformedHeightGrid[y0 * SEGMENTS + x0];
+    const h10 = deformedHeightGrid[y0 * SEGMENTS + x1];
+    const h01 = deformedHeightGrid[y1 * SEGMENTS + x0];
+    const h11 = deformedHeightGrid[y1 * SEGMENTS + x1];
+    if (tx + ty <= 1) return h00 * (1 - tx - ty) + h10 * tx + h01 * ty;
+    return h01 * (1 - tx) + h10 * (1 - ty) + h11 * (tx + ty - 1);
+}
+
+// Перехватываем getActualTerrainHeight, чтобы игрок не проваливался в насыпь и террасу
+const _baseTerrainHeight = getActualTerrainHeight;
+getActualTerrainHeight = function(wx, wz) {
+    if (deformedHeightGrid) return sampleDeformedHeight(wx, wz);
+    return terraceHeightAt(wx, wz, _baseTerrainHeight(wx, wz));
 };
 
 
@@ -1726,49 +1753,34 @@ function carveRoadTerraces(explicitMesh) {
         targetMesh.updateMatrixWorld(true);
 
         const pos = targetMesh.geometry.attributes.position;
-        const blendSq = TERRACE_BLEND_R * TERRACE_BLEND_R;
         const v = new THREE.Vector3();
+
+        // Включаем учёт террас до деформации: вершины сдвигаются той же
+        // terraceHeightAt, которую используют запросы высоты объектов и игрока,
+        // поэтому таблички/деревья, расставленные после этой функции, встанут
+        // точно на итоговую поверхность.
+        isTerraceReady = true;
 
         for (let i = 0; i < pos.count; i++) {
             v.fromBufferAttribute(pos, i);
             targetMesh.localToWorld(v);
-
-            let minDistSq = Infinity;
-            let targetY = v.y;
-
-            for (let j = 0; j < allRoadPoints.length; j++) {
-                const rp = allRoadPoints[j];
-                const dx = v.x - rp.x;
-                const dz = v.z - rp.z;
-                const dSq = dx * dx + dz * dz;
-
-                if (dSq < minDistSq) {
-                    minDistSq = dSq;
-                    targetY = rp.y;
-                }
-            }
-
-            if (minDistSq < blendSq) {
-                const dist = Math.sqrt(minDistSq);
-                let newWorldY;
-
-                if (dist <= TERRACE_FLAT_R) {
-                    newWorldY = targetY;
-                } else {
-                    const t = (dist - TERRACE_FLAT_R) / (TERRACE_BLEND_R - TERRACE_FLAT_R);
-                    const smoothT = t * t * (3 - 2 * t);
-                    newWorldY = THREE.MathUtils.lerp(targetY, v.y, smoothT);
-                }
-
-                v.y = newWorldY;
-                targetMesh.worldToLocal(v);
-                pos.setXYZ(i, v.x, v.y, v.z);
-            }
+            v.y = terraceHeightAt(v.x, v.z, v.y);
+            targetMesh.worldToLocal(v);
+            pos.setXYZ(i, v.x, v.y, v.z);
         }
 
         pos.needsUpdate = true;
         targetMesh.geometry.computeVertexNormals();
         targetMesh.geometry.computeBoundingSphere();
+
+        // Снимок деформированной сетки: высота объектов теперь берётся из тех же
+        // треугольников, что рисует GPU, — объекты встают точно на поверхность
+        if (pos.count === SEGMENTS * SEGMENTS) {
+            if (!deformedHeightGrid || deformedHeightGrid.length !== pos.count) {
+                deformedHeightGrid = new Float32Array(pos.count);
+            }
+            for (let i = 0; i < pos.count; i++) deformedHeightGrid[i] = pos.getY(i);
+        }
 
         // Включаем учёт террасы для физики игрока
         isTerraceReady = true;
@@ -2105,19 +2117,27 @@ function loadMapObjects() {
 
     let treeIdx = 0, bushTotal = 0, rIdx = 0;
 
-    // 1. Сначала строим дороги и штольни, запоминаем их координаты
+    // 1. Сначала строим дороги (их точки задают будущие террасы)
     allRoadPoints.length = 0;
     allAditPoints.length = 0;
     roadGrid = null;
 
     objects.forEach(obj => {
-        const wx = (obj.x / mapSize - 0.5) * TERRAIN_SIZE_M;
-        const wz = (obj.y / mapSize - 0.5) * TERRAIN_SIZE_M;
-
         if (obj.type === 'road') {
             buildRoad(obj.points, mapSize);
         }
-        else if (obj.type === 'adit') {
+    });
+
+    // 2. Align the terrain with the road terraces — before placing objects,
+    // so that signs, mine entrances, and trees stand on the resulting surface
+    carveRoadTerraces();
+
+    // 3. Mine entrances and signs (height already accounts for terraces)
+    objects.forEach(obj => {
+        const wx = (obj.x / mapSize - 0.5) * TERRAIN_SIZE_M;
+        const wz = (obj.y / mapSize - 0.5) * TERRAIN_SIZE_M;
+
+        if (obj.type === 'adit') {
             const wy = getActualTerrainHeight(wx, wz);
             createAdit(wx, wy, wz, obj.aditAngle || 0, obj.label || 'ШТОЛЬНЯ', obj.url || MINE_PAGE_URL);
             allAditPoints.push({ x: wx, z: wz });
@@ -2128,15 +2148,13 @@ function loadMapObjects() {
         }
     });
 
-    carveRoadTerraces();
-
     // Дорога рисуется в шейдере ландшафта — нужна маска до первого кадра
     bakeRoadDistanceField();
 
     // Сетка по точкам дороги, чтобы быстро отсекать деревья у дороги
     buildRoadGrid(6.5);
 
-    // 2. Деревья из маски леса (или старых точек), обходя дороги и входы в штольни
+    // 4. Деревья из маски леса (или старых точек), обходя дороги и входы в штольни
     const forestStart = performance.now();
 
     for (let s = 0; s < treeSources.length; s++) {
@@ -2156,7 +2174,7 @@ function loadMapObjects() {
             // Пропускаем дерево, если оно на дороге (30 м) или у входа в штольню (50 м)
             if (isNearRoad(tx, tz, 30) || isNearAdit(tx, tz, 50.0)) continue;
 
-            const ty = getActualTerrainHeight(tx, tz);
+            let ty = getActualTerrainHeight(tx, tz);
 
             if (treeIdx >= maxTrees) continue;
 
@@ -2172,6 +2190,16 @@ function loadMapObjects() {
 
             const scaleY  = 0.8 + rand() * 0.55;
             const scaleXZ = scaleY * (0.85 + rand() * 0.3);
+
+            // Высота с припасом: на крутых склонах рельеф уходит вниз в пределах
+            // радиуса ствола, поэтому берём самую низкую точку вокруг основания
+            // (радиус — по максимальному для варианта), иначе дерево «парит».
+            const BASE_R = [1.2, 0.85, 0.6][variant];
+            ty = Math.min(ty,
+                getActualTerrainHeight(tx + BASE_R, tz),
+                getActualTerrainHeight(tx - BASE_R, tz),
+                getActualTerrainHeight(tx, tz + BASE_R),
+                getActualTerrainHeight(tx, tz - BASE_R));
 
             dummy.position.set(tx, ty - 0.15, tz);
             dummy.rotation.set(tiltX, rotY, tiltZ);
@@ -2210,7 +2238,7 @@ function loadMapObjects() {
 
     console.log(`[Forest] ${treeSources.length} ячеек → ${treeIdx} деревьев и ${bushTotal} кустов за ${(performance.now() - forestStart).toFixed(1)} мс`);
 
-    // 3. Руины
+    // 5. Руины
     objects.forEach(obj => {
         if (obj.type !== 'ruin') return;
         const wx = (obj.x / mapSize - 0.5) * TERRAIN_SIZE_M;
@@ -2429,7 +2457,7 @@ controls.addEventListener('unlock', () => blocker.style.display = 'flex');
 // ============================================================
 // 10. ФИЗИКА (в метрах)
 // ============================================================
-const moveState = { forward: false, backward: false, left: false, right: false, jump: false, sprint: false };
+const moveState = { forward: false, backward: false, left: false, right: false, jump: false, sprint: false, up: false, down: false };
 const velocity  = new THREE.Vector3();
 const direction = new THREE.Vector3();
 
@@ -2440,6 +2468,15 @@ const SPRINT_ACCEL  = 800;
 const GRAVITY       = 25;
 const JUMP_VELOCITY = 20;
 
+// Режим полёта: двойное нажатие Space (в пределах DOUBLE_TAP_MS), удержание — полёт.
+// Конечная скорость = accel / затухание, поэтому FLY_ACCEL = 4 × SPRINT_ACCEL даёт
+// скорость полёта ровно в 4 раза выше скорости бега.
+const FLY_ACCEL     = SPRINT_ACCEL * 4;
+const FLY_VERTICAL_SPEED = 40; // м/с подъёма/спуска в полёте (E / Q)
+const DOUBLE_TAP_MS = 300;
+let flying      = false;
+let lastSpaceTime = 0;
+
 document.addEventListener('keydown', (e) => {
     if (e.target && e.target.tagName === 'INPUT') return; // слайдеры забирают стрелки себе
     switch (e.code) {
@@ -2447,8 +2484,18 @@ document.addEventListener('keydown', (e) => {
         case 'KeyS': moveState.backward = true; break;
         case 'KeyA': moveState.left     = true; break;
         case 'KeyD': moveState.right    = true; break;
-        case 'Space': moveState.jump    = true; e.preventDefault(); break;
+        case 'Space':
+            if (!e.repeat) {
+                const nowSpace = performance.now();
+                if (!flying && nowSpace - lastSpaceTime < DOUBLE_TAP_MS) {
+                    flying = true; // двойное нажатие — взлетаем
+                }
+                lastSpaceTime = nowSpace;
+            }
+            moveState.jump    = true; e.preventDefault(); break;
         case 'ShiftLeft': case 'ShiftRight': moveState.sprint = true; break;
+        case 'KeyE': moveState.up   = true; break;
+        case 'KeyQ': moveState.down = true; break;
     }
 });
 document.addEventListener('keyup', (e) => {
@@ -2458,8 +2505,13 @@ document.addEventListener('keyup', (e) => {
         case 'KeyS': moveState.backward = false; break;
         case 'KeyA': moveState.left     = false; break;
         case 'KeyD': moveState.right    = false; break;
-        case 'Space': moveState.jump    = false; break;
+        case 'Space':
+            moveState.jump    = false;
+            if (flying) flying = false; // отпустили пробел — падаем на землю, обычный режим
+            break;
         case 'ShiftLeft': case 'ShiftRight': moveState.sprint = false; break;
+        case 'KeyE': moveState.up   = false; break;
+        case 'KeyQ': moveState.down = false; break;
     }
 });
 
@@ -2553,7 +2605,14 @@ function animate() {
         // Движение
                 velocity.x -= velocity.x * 10.0 * delta;
         velocity.z -= velocity.z * 10.0 * delta;
-        velocity.y -= GRAVITY * delta;
+        if (flying) {
+            // В полёте гравитация отключена: E — подъём, Q — спуск, без клавиш — держим высоту.
+            // Плавное приближение к целевой скорости (то же затухание 10 с⁻, что и у горизонтали).
+            const vTarget = (Number(moveState.up) - Number(moveState.down)) * FLY_VERTICAL_SPEED;
+            velocity.y += (vTarget - velocity.y) * Math.min(1, 10 * delta);
+        } else {
+            velocity.y -= GRAVITY * delta;
+        }
 
         direction.z = Number(moveState.forward) - Number(moveState.backward);
         direction.x = Number(moveState.right)   - Number(moveState.left);
@@ -2577,7 +2636,7 @@ function animate() {
             }
         }
 
-        const accel = (moveState.sprint ? SPRINT_ACCEL : WALK_ACCEL) * slopeMult;
+        const accel = flying ? FLY_ACCEL : (moveState.sprint ? SPRINT_ACCEL : WALK_ACCEL) * slopeMult;
         if (moveState.forward || moveState.backward) velocity.z -= direction.z * accel * delta;
         if (moveState.left    || moveState.right)    velocity.x -= direction.x * accel * delta;
 
@@ -2613,7 +2672,7 @@ function animate() {
             camera.position.y = groundY + PLAYER_HEIGHT + SAFETY_MARGIN;
         }
 
-        if (moveState.jump && camera.position.y <= groundY + PLAYER_HEIGHT + SAFETY_MARGIN + 0.2) {
+        if (!flying && moveState.jump && camera.position.y <= groundY + PLAYER_HEIGHT + SAFETY_MARGIN + 0.2) {
             velocity.y = JUMP_VELOCITY;
         }
 
