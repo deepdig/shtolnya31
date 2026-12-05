@@ -7,7 +7,7 @@ window.HEIGHTMAP_SETTINGS = {
     "maxHeightM": 2000,
     "fogMinM": 500,
     "fogMaxM": 2800,
-    "fogDensity": 0.85,
+    "fogDensity": 0.75,
     "geo": {
         "topLeft": [
             44.12894170789082,

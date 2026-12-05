@@ -2245,22 +2245,22 @@ function scatterRocks() {
             if (rockRand() > 0.12 + 0.50 * steep) continue;
 
             // Не заслоняем дороги и входы в штольни
-            if (isNearRoad(x, z, 18) || isNearAdit(x, z, 30)) continue;
+            if (isNearRoad(x, z, 38) || isNearAdit(x, z, 50)) continue;
             if (variantOf.length >= ROCK_MAX_COUNT) break;
 
             const y = getActualTerrainHeight(x, z);
             const scale = 1.2 + rockRand() * 2.6 + steep * 1.5;
 
-            dummy.position.set(x, y - scale * 0.25, z); // посадка: низ уходит в склон
+            dummy.position.set(x, y - scale * 0.35, z); // посадка: низ уходит в склон 35%
             dummy.rotation.set(
                 (rockRand() - 0.5) * 0.4,
                 rockRand() * Math.PI * 2,
                 (rockRand() - 0.5) * 0.4
             );
             dummy.scale.set(
-                scale * (0.8 + rockRand() * 0.4),
-                scale * (0.6 + rockRand() * 0.5),
-                scale * (0.8 + rockRand() * 0.4)
+                scale * (0.3 + rockRand() * 3.7),
+                scale * (2.2 + rockRand() * 8.5), // от 0.2 до 1.7 по высоте
+                scale * (0.3 + rockRand() * 3.7)
             );
             dummy.updateMatrix();
             dummy.matrix.toArray(matrices, matrices.length);
