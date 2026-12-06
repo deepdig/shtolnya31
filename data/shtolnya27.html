@@ -168,6 +168,7 @@
 </div>
 
 <script src="threejs/187/build/three.global.js"></script>
+<script src="ore_ledger.js"></script>
 <script>
 (function () {
   "use strict";
@@ -933,7 +934,8 @@
 
   function updateOreHUD() {
     var el = document.getElementById("oreValue");
-    if (el) el.textContent = "Руда: " + oreCollected + " / " + oreItems.length;
+    if (el) el.textContent = "Руда: " + oreCollected + " / " + oreItems.length +
+      (typeof OreLedger !== "undefined" ? " · Всего: " + OreLedger.total() : "");
   }
 
   function showPickupHint() {
@@ -1000,6 +1002,16 @@
    Кликабельная панель "Выход на поверхность" на потолке
    ============================================================ */
   var SURFACE_URL = "../index.html"; // ← сюда подставьте ваш HTML-файл
+  var MINE_ID = "shtolnya27";
+  var oreBanked = false;
+
+  // Сдача собранной руды в общий счёт при выходе на поверхность.
+  function bankOre() {
+    if (oreBanked) return;
+    oreBanked = true;
+    if (!oreCollected || typeof OreLedger === "undefined") return;
+    OreLedger.add(MINE_ID, oreCollected);
+  }
 
   function buildCeilingExit() {
     var geom = new THREE.PlaneGeometry(5, 5);
@@ -1456,6 +1468,7 @@
     PLAYER.onGround = false;
     PLAYER.dose = 0;
     PLAYER.maxDepth = 0;
+    oreBanked = false;
     clickTimer = 0;
     gameTime = 0;
     pickupHintTimer = 0;
@@ -1515,6 +1528,7 @@
     var hits = _exitRay.intersectObject(ceilingExit, false);
     if (hits.length > 0 && hits[0].distance < 25) {
       if (document.pointerLockElement === canvas) document.exitPointerLock();
+      bankOre();
       window.location.href = SURFACE_URL;
     }
   });

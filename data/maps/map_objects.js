@@ -3203,6 +3203,66 @@ window.MAP_OBJECTS = {
       "textColor": "#ffffff",
       "lat": 44.11316095583724,
       "lng": 43.027309051249176
+    },
+    {
+      "type": "ruin",
+      "x": 9,
+      "y": 294,
+      "angle": 2.103311273256052,
+      "kind": "panel",
+      "w": 20,
+      "d": 3,
+      "height": 15,
+      "seed": 85327,
+      "pieces": 4
+    },
+    {
+      "type": "ruin",
+      "x": 14,
+      "y": 294,
+      "angle": 1.5973506908487491,
+      "kind": "block",
+      "w": 18,
+      "d": 9,
+      "height": 9,
+      "seed": 671212,
+      "pieces": 4
+    },
+    {
+      "type": "ruin",
+      "x": 20,
+      "y": 297,
+      "angle": 5.246898130532367,
+      "kind": "wreck",
+      "w": 22,
+      "d": 16,
+      "height": 9,
+      "seed": 942045,
+      "pieces": 4
+    },
+    {
+      "type": "ruin",
+      "x": 27,
+      "y": 290,
+      "angle": 1.7338242446257242,
+      "kind": "arch",
+      "w": 18,
+      "d": 6,
+      "height": 15,
+      "seed": 57736,
+      "pieces": 4
+    },
+    {
+      "type": "ruin",
+      "x": 10,
+      "y": 301,
+      "angle": 6.0846674403567675,
+      "kind": "cube",
+      "w": 9,
+      "d": 9,
+      "height": 9,
+      "seed": 926351,
+      "pieces": 4
     }
   ]
 };

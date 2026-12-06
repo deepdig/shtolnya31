@@ -5,7 +5,37 @@
     <title>Редактор карты: Бештау</title>
     <style>
         body { margin: 0; background: #1e1e1e; color: #ddd; font-family: sans-serif; display: flex; height: 100vh; overflow: hidden; }
-        #toolbar { width: 290px; background: #252526; padding: 15px; display: flex; flex-direction: column; gap: 15px; border-right: 2px solid #333; overflow-y: auto; flex-shrink: 0; }
+
+        /* === ЛЕВАЯ ПАНЕЛЬ: только инструменты === */
+        #toolbar { width: 190px; background: #252526; padding: 12px; display: flex; flex-direction: column; gap: 12px; border-right: 2px solid #333; overflow-y: auto; flex-shrink: 0; }
+        #toolbar .brand { font-size: 12px; color: #7f9bb5; letter-spacing: 0.4px; padding-bottom: 6px; border-bottom: 1px solid #333; }
+        .tool-list { display: flex; flex-direction: column; gap: 6px; }
+        .tool-btn { position: relative; width: 100%; text-align: left; padding: 8px 8px 8px 27px; }
+        .tool-num { position: absolute; left: 6px; top: 50%; transform: translateY(-50%); font-size: 10px; line-height: 14px; min-width: 12px; text-align: center; color: #7aa7c7; background: #1e1e1e; border: 1px solid #3a4a5a; border-radius: 3px; }
+        button.active .tool-num { color: #eaf6ff; border-color: #4d8ec9; }
+        #toolbar .legend { font-size: 11px; margin-bottom: 3px; }
+
+        /* === ПРАВАЯ ПАНЕЛЬ: настройки === */
+        #inspector { width: 340px; flex-shrink: 0; background: #252526; border-left: 2px solid #333; display: flex; flex-direction: column; overflow: hidden; }
+        #inspector-head { padding: 12px 12px 10px; border-bottom: 1px solid #333; background: #1f2124; flex-shrink: 0; }
+        #inspector-title { font-size: 13px; font-weight: bold; color: #e6e6e6; }
+        #inspector-hint { font-size: 11px; color: #8fa3b8; line-height: 1.45; margin-top: 4px; }
+        #inspector-scroll { flex: 1; overflow-y: auto; padding: 10px 12px 12px; display: flex; flex-direction: column; gap: 10px; }
+        #brush-section { background: #1a2332; border: 1px solid #2a4060; border-radius: 4px; padding: 10px; display: none; }
+        #brush-section.visible { display: block; }
+        .section-title { font-size: 11px; text-transform: uppercase; letter-spacing: 0.5px; color: #6ba3d9; margin-bottom: 8px; }
+        .mini-note { font-size: 11px; color: #777; line-height: 1.4; margin-top: 6px; }
+        #inspector-empty { display: none; font-size: 11px; color: #777; line-height: 1.45; background: #1a1a1a; border: 1px dashed #3a3a3a; border-radius: 4px; padding: 8px; }
+        #inspector-empty.visible { display: block; }
+        details.insp-group { background: #1f2225; border: 1px solid #3a3f45; border-radius: 4px; padding: 0 10px; flex-shrink: 0; }
+        details.insp-group > summary { cursor: pointer; list-style: none; font-size: 12px; color: #b9c6d4; padding: 8px 0; user-select: none; }
+        details.insp-group > summary::-webkit-details-marker { display: none; }
+        details.insp-group > summary::before { content: '▸'; color: #7aa7c7; font-size: 10px; margin-right: 6px; }
+        details.insp-group[open] > summary::before { content: '▾'; }
+        details.insp-group > summary:hover { color: #fff; }
+        details.insp-group > summary + * { margin-top: 2px; }
+        details.insp-group[open] { padding-bottom: 10px; }
+
         h3 { margin: 0 0 10px 0; font-size: 14px; text-transform: uppercase; color: #888; border-bottom: 1px solid #444; padding-bottom: 5px; }
         .tool-group { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
         button { background: #3c3c3c; color: white; border: 1px solid #555; padding: 8px; cursor: pointer; border-radius: 4px; font-size: 13px; transition: 0.15s; }
@@ -21,17 +51,18 @@
         .load-label:hover { background: #4c4c4c; }
         .load-label.png { background: #2a3f5f; border-color: #3d5a80; }
         .load-label.png:hover { background: #3a5480; }
-        #canvas-container { flex-grow: 1; background: #111; position: relative; overflow: hidden; cursor: grab; }
+        #canvas-container { flex-grow: 1; min-width: 0; background: #111; position: relative; overflow: hidden; cursor: grab; }
         #canvas-container.panning { cursor: grabbing; }
         #canvas-wrapper { position: absolute; top: 0; left: 0; transform-origin: 0 0; will-change: transform; }
         canvas { display: block; position: absolute; top: 0; left: 0; box-shadow: 0 0 20px rgba(0,0,0,0.8); image-rendering: pixelated; }
         #baseCanvas { z-index: 1; }
         #refCanvas { z-index: 2; pointer-events: none; image-rendering: auto; }
         #overlayCanvas { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 3; cursor: crosshair; image-rendering: auto; box-shadow: none; }
-        #coords { position: absolute; bottom: 10px; right: 10px; background: rgba(0,0,0,0.7); padding: 5px 10px; border-radius: 4px; font-family: monospace; font-size: 12px; pointer-events: none; z-index: 10; }
+        /* bottom больше толщины шкалы (20px), чтобы плашка координат её не перекрывала */
+        #coords { position: absolute; bottom: 28px; right: 28px; background: rgba(0,0,0,0.7); padding: 5px 10px; border-radius: 4px; font-family: monospace; font-size: 12px; pointer-events: none; z-index: 10; }
         .legend { display: flex; align-items: center; gap: 8px; font-size: 12px; margin-bottom: 4px; }
         .color-box { width: 12px; height: 12px; border-radius: 2px; }
-        #status { font-size: 11px; color: #6a9955; text-align: center; min-height: 14px; }
+        #status { flex-shrink: 0; font-size: 11px; color: #6a9955; text-align: center; min-height: 14px; padding: 6px 8px; border-top: 1px solid #333; background: #1f2124; }
         #zoom-info { font-size: 11px; color: #aaa; text-align: center; }
         #settings-info { font-size: 11px; color: #888; text-align: center; margin-top: 8px; line-height: 1.5; background: #1a1a1a; padding: 6px; border-radius: 4px; }
         #source-info { font-size: 11px; color: #6ba3d9; margin-top: 8px; line-height: 1.5; background: #141b26; border: 1px solid #22334a; padding: 6px; border-radius: 4px; }
@@ -39,7 +70,7 @@
         select { width: 100%; background: #1e1e1e; color: #ddd; border: 1px solid #555; padding: 6px; border-radius: 4px; font-size: 13px; box-sizing: border-box; }
         .fog-section { background: #16202e; border: 1px solid #2a3f5f; border-radius: 4px; padding: 8px; margin-top: 8px; }
         .fog-section .fog-title { font-size: 11px; color: #6ba3d9; text-transform: uppercase; margin-bottom: 6px; letter-spacing: 0.5px; }
-        #start-panel, #forest-panel, #adit-panel, #sign-panel { background: #1a2332; border: 1px solid #2a4060; border-radius: 4px; padding: 10px; display: none; margin-top: 8px; }
+        #start-panel, #forest-panel, #adit-panel, #sign-panel { background: #1a2332; border: 1px solid #2a4060; border-radius: 4px; padding: 10px; display: none; margin-top: 0; }
         #start-panel.visible, #forest-panel.visible, #adit-panel.visible, #sign-panel.visible { display: block; }
         #start-panel .hint, #forest-panel .hint, #adit-panel .hint, #sign-panel .hint { font-size: 11px; color: #6ba3d9; margin-bottom: 8px; line-height: 1.4; }
         #start-panel label, #forest-panel label, #adit-panel label, #sign-panel label { margin-bottom: 6px; }
@@ -56,6 +87,24 @@
         #forest-panel .hint { color: #7dc97a; }
         #adit-panel { background: #2a2230; border-color: #5a3f80; }
         #adit-panel .hint { color: #c9a8e8; }
+        #ruin-panel { display: none; margin-top: 0; background: #221f1c; border: 1px solid #6a5a45; border-radius: 4px; padding: 10px; }
+        #ruin-panel.visible { display: block; }
+        #ruin-panel .hint { font-size: 11px; color: #c9b49a; margin-bottom: 8px; line-height: 1.4; }
+        #ruin-panel input, #ruin-panel select { font-size: 12px; padding: 4px; }
+        #object-panel { display: none; margin-top: 0; background: #1c2333; border: 1px solid #3f5a80; border-radius: 4px; padding: 10px; }
+        #object-panel.visible { display: block; }
+        #object-panel .hint { font-size: 11px; color: #9ab8d9; margin-bottom: 8px; line-height: 1.4; }
+        #object-panel input, #object-panel select { font-size: 12px; padding: 4px; }
+        #object-panel-title { font-size: 12px; font-weight: bold; color: #cfd8e8; margin-bottom: 6px; }
+        #object-panel-title:empty { display: none; }
+        #obj-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+        #obj-grid label { display: flex; flex-direction: column; gap: 3px; font-size: 11px; color: #9aa7b8; margin-bottom: 0; }
+        #ruin-list { display: flex; flex-direction: column; gap: 6px; max-height: 280px; overflow-y: auto; margin-top: 8px; }
+        .ruin-row { display: flex; flex-direction: column; gap: 5px; background: #1a1a1a; border: 1px solid #444; border-radius: 4px; padding: 6px; }
+        .ruin-row-line { display: flex; gap: 4px; align-items: center; }
+        .ruin-row-line select { flex: 1; min-width: 0; font-size: 11px; padding: 3px; }
+        .ruin-row-line input[type="number"] { width: 46px; font-size: 11px; padding: 3px; }
+        .ruin-row-line button { font-size: 11px; padding: 3px 5px; flex-shrink: 0; }
         #adit-list { display: flex; flex-direction: column; gap: 6px; max-height: 220px; overflow-y: auto; margin-top: 8px; }
         .adit-row { display: flex; flex-direction: column; gap: 4px; background: #1a1a1a; border: 1px solid #444; border-radius: 4px; padding: 6px; }
         .adit-row-title { font-size: 11px; color: #aaa; display: flex; justify-content: space-between; gap: 6px; }
@@ -74,91 +123,103 @@
 </head>
 <body>
 
+    <!-- ЛЕВАЯ ПАНЕЛЬ: только выбор инструментов -->
     <div id="toolbar">
+        <div class="brand">Бештау · редактор</div>
+
         <div>
             <h3>Рельеф</h3>
-            <div class="tool-group">
-                <button id="tool-raise" class="active" onclick="setTool('raise')">Поднять</button>
-                <button id="tool-lower" onclick="setTool('lower')">Опустить</button>
-            </div>
-            <label style="margin-top: 10px;">Радиус кисти: <span id="val-size">30</span> px
-                <input type="range" id="brush-size" min="5" max="100" value="30">
-            </label>
-            <label>Скорость: <span id="val-speed">5</span>
-                <input type="range" id="brush-speed" min="1" max="20" value="5">
-            </label>
-            <label style="margin-top: 6px;">Сохранение гребней: <span id="val-ridge">0</span>%
-                <input type="range" id="ridge-boost" min="0" max="40" value="0" disabled>
-            </label>
-            <div style="font-size:11px; color:#777; line-height:1.4;">
-                Работает при сжатии источника больше 2× (крупнее 1024 px).
-            </div>
-        </div>
-
-        <div>
-            <h3>Параметры мира</h3>
-            <label style="margin-bottom: 8px;">Размер мира (км)
-                <input type="number" id="world-size-km" value="9" min="0.5" max="100" step="0.01">
-            </label>
-            <label style="margin-bottom: 8px;">Мин. высота (м)
-                <input type="number" id="min-height-m" value="0" min="0" max="8000" step="10">
-            </label>
-            <label style="margin-bottom: 8px;">Макс. высота (м)
-                <input type="number" id="max-height-m" value="1400" min="0" max="8900" step="10">
-            </label>
-            <div class="fog-section">
-                <div class="fog-title">🌫 Туман</div>
-                <label style="margin-bottom: 6px;">Низ (м)
-                    <input type="number" id="fog-min-m" value="800" min="0" max="8000" step="50">
-                </label>
-                <label style="margin-bottom: 6px;">Верх (м)
-                    <input type="number" id="fog-max-m" value="1600" min="0" max="8000" step="50">
-                </label>
-                <label style="margin-bottom: 0;">Плотность (0–1)
-                    <input type="number" id="fog-density" value="0.75" min="0" max="1" step="0.05">
-                </label>
-            </div>
-            <div id="settings-info"></div>
-            <button onclick="normalizeHeightRange()" style="width:100%; margin-top:8px; font-size:12px;">📐 Весь диапазон 8 бит</button>
-            <div id="source-info">Источник карты высот не загружен</div>
-        </div>
-
-        <div>
-            <h3>Топопривязка углов</h3>
-            <div class="geo-section">
-                <div class="geo-head"><span></span><span>Lat</span><span>Lng</span></div>
-                <div class="geo-row"><span>СЗ</span><input type="text" id="geo-topLeft-lat" inputmode="decimal"><input type="text" id="geo-topLeft-lng" inputmode="decimal"></div>
-                <div class="geo-row"><span>СВ</span><input type="text" id="geo-topRight-lat" inputmode="decimal"><input type="text" id="geo-topRight-lng" inputmode="decimal"></div>
-                <div class="geo-row"><span>ЮЗ</span><input type="text" id="geo-bottomLeft-lat" inputmode="decimal"><input type="text" id="geo-bottomLeft-lng" inputmode="decimal"></div>
-                <div class="geo-row"><span>ЮВ</span><input type="text" id="geo-bottomRight-lat" inputmode="decimal"><input type="text" id="geo-bottomRight-lng" inputmode="decimal"></div>
-                <div class="geo-buttons">
-                    <button onclick="applyGeoPreset()">📍 Бештау</button>
-                    <button onclick="applyGeoToWorldSize()">⇄ Масштаб</button>
-                    <button onclick="clearGeo()" title="Очистить координаты">✕</button>
-                </div>
-                <div class="hint" style="margin-top:6px; line-height:1.4;">EPSG:4326, десятичные градусы.<br>Штольне можно вписать точные координаты.</div>
+            <div class="tool-list">
+                <button class="tool-btn active" id="tool-raise" onclick="setTool('raise')"><span class="tool-num">1</span>Поднять</button>
+                <button class="tool-btn" id="tool-lower" onclick="setTool('lower')"><span class="tool-num">2</span>Опустить</button>
             </div>
         </div>
 
         <div>
             <h3>Объекты</h3>
-            <div class="tool-group">
-                <button id="tool-tree" onclick="setTool('tree')">Дерево</button>
-                <button id="tool-adit" onclick="setTool('adit')">Штольня</button>
-                <button id="tool-ruin" onclick="setTool('ruin')">Руины</button>
-                <button id="tool-road" onclick="setTool('road')">Дорога</button>
+            <div class="tool-list">
+                <button class="tool-btn" id="tool-tree" onclick="setTool('tree')"><span class="tool-num">3</span>🌳 Дерево</button>
+                <button class="tool-btn" id="tool-adit" onclick="setTool('adit')"><span class="tool-num">4</span>🚪 Штольня</button>
+                <button class="tool-btn" id="tool-ruin" onclick="setTool('ruin')"><span class="tool-num">5</span>🧱 Руины</button>
+                <button class="tool-btn" id="tool-road" onclick="setTool('road')"><span class="tool-num">6</span>🛣 Дорога</button>
+                <button class="tool-btn" id="tool-forest" onclick="setTool('forest')"><span class="tool-num">7</span>🌲 Лес (кисть)</button>
+                <button class="tool-btn" id="tool-sign" onclick="setTool('sign')"><span class="tool-num">8</span>🪧 Табличка</button>
+                <button class="tool-btn" id="tool-start" onclick="setTool('start')"><span class="tool-num">9</span>▶ Старт</button>
             </div>
-            <button id="tool-move" onclick="setTool('move')" style="width:100%; margin-top:8px; background:#3a2f52; border-color:#6a4fa0;">✏️ Правка / перенос</button>
+        </div>
 
-            <div style="font-size:11px; color:#888; margin-top:6px; text-align:center; line-height:1.4;">
-                Одиночные объекты:<br>ЛКМ — поставить, ПКМ — удалить<br>
-                Конец новой дороги липнет к концу существующей
+        <div>
+            <h3>Правка</h3>
+            <div class="tool-list">
+                <button class="tool-btn" id="tool-move" onclick="setTool('move')"><span class="tool-num">M</span>✏️ Правка / перенос</button>
+                <button class="tool-btn" id="tool-erase" onclick="setTool('erase')"><span class="tool-num">0</span>🧽 Удалить (кисть)</button>
+            </div>
+        </div>
+
+        <div>
+            <h3>Действия</h3>
+            <div class="tool-list">
+                <button onclick="undoAction()">↩ Откат</button>
+                <button onclick="redoAction()">↪ Возврат</button>
+                <button onclick="mergeRoadsAll()" style="background:#22333f; border-color:#3f6a80;">🔗 Слить дороги</button>
+            </div>
+        </div>
+
+        <div style="margin-top:auto;">
+            <h3>Обозначения</h3>
+            <div class="legend"><div class="color-box" style="background:#013220;"></div> Лес</div>
+            <div class="legend"><div class="color-box" style="background:#ffd700;"></div> Штольня</div>
+            <div class="legend"><div class="color-box" style="background:#888888;"></div> Руины</div>
+            <div class="legend"><div class="color-box" style="background:#666666;"></div> Дорога</div>
+            <div class="legend"><div class="color-box" style="background:#00BFFF;"></div> Старт</div>
+            <div class="legend"><div class="color-box" style="background:#e8d9b0; border:1px solid #4a3620; box-sizing:border-box;"></div> Табличка</div>
+        </div>
+    </div>
+
+    <div id="canvas-container">
+        <div id="canvas-wrapper">
+            <canvas id="baseCanvas" width="512" height="512"></canvas>
+            <canvas id="refCanvas" width="512" height="512"></canvas>
+        </div>
+        <!-- Слой наложения живёт вне wrapper: он рисуется в экранных пикселях -->
+        <canvas id="overlayCanvas" width="512" height="512"></canvas>
+    </div>
+
+    <!-- ПРАВАЯ ПАНЕЛЬ: настройки активного инструмента и общие параметры -->
+    <div id="inspector">
+        <div id="inspector-head">
+            <div id="inspector-title">Поднять рельеф</div>
+            <div id="inspector-hint">ЛКМ + протяжка — поднять рельеф. Радиус, скорость и гребни — в блоке «Кисть».</div>
+        </div>
+
+        <div id="inspector-scroll">
+            <div id="brush-section" class="visible">
+                <div class="section-title">Кисть</div>
+                <label>Радиус кисти: <span id="val-size">30</span> px
+                    <input type="range" id="brush-size" min="5" max="100" value="30">
+                </label>
+                <label>Скорость: <span id="val-speed">5</span>
+                    <input type="range" id="brush-speed" min="1" max="20" value="5">
+                </label>
+                <label style="margin-top:6px;">Сохранение гребней: <span id="val-ridge">0</span>%
+                    <input type="range" id="ridge-boost" min="0" max="40" value="0" disabled>
+                </label>
+                <div class="mini-note">Работает при сжатии источника больше 2× (крупнее 1024 px).</div>
             </div>
 
-            <button onclick="mergeRoadsAll()" style="width:100%; margin-top:8px; font-size:12px; background:#22333f; border-color:#3f6a80;">🔗 Слить близкие дороги</button>
-            <div style="font-size:11px; color:#8f86c9; margin-top:6px; text-align:center; line-height:1.4;">
-                Правка: ЛКМ по объекту — перенос<br>
-                вершина дороги — изгиб, кружок середины — новая точка
+            <div id="start-panel">
+                <div class="hint">Клик = точка + направление.<br>Клик по маркеру = вращение.</div>
+                <label>X: <input type="number" id="start-x" step="1"></label>
+                <label>Y: <input type="number" id="start-y" step="1"></label>
+                <label>Угол (°): <input type="number" id="start-angle" step="1"></label>
+                <button id="start-remove" onclick="removePlayerStart()">🗑 Удалить старт</button>
+            </div>
+
+            <div id="forest-panel">
+                <div class="hint">ЛКМ — рисовать лес (drag).<br>ПКМ — стирать только деревья (drag).<br>Радиус — блок «Кисть» наверху.</div>
+                <label>Плотность: <span id="val-forest-density">0.60</span>
+                    <input type="range" id="forest-density" min="0.1" max="2" step="0.05" value="0.6">
+                </label>
             </div>
 
             <div id="adit-panel">
@@ -174,18 +235,6 @@
                 <div id="adit-list"></div>
             </div>
 
-            <!-- кисть леса -->
-            <button id="tool-forest" onclick="setTool('forest')" style="width:100%; margin-top:8px; background:#1a4028; border-color:#2a6040;">🌲 Лес (кисть)</button>
-            <div id="forest-panel">
-                <div class="hint">ЛКМ — рисовать лес (drag).<br>ПКМ — стирать только деревья (drag).<br>Радиус — в разделе «Рельеф».</div>
-                <label>Плотность: <span id="val-forest-density">0.60</span>
-                    <input type="range" id="forest-density" min="0.1" max="2" step="0.05" value="0.6">
-                </label>
-            </div>
-            
-            <button id="tool-start" onclick="setTool('start')" style="width:100%; margin-top:8px; background:#1a3a52; border-color:#2a5a80;">▶ Старт игрока</button>
-
-            <button id="tool-sign" onclick="setTool('sign')" style="width:100%; margin-top:8px; background:#3a3220; border-color:#7a6535;">🪧 Табличка (инфо-щит)</button>
             <div id="sign-panel">
                 <div class="hint">ЛКМ — поставить табличку на палке.<br>ПКМ — удалить ближайшую.<br>Ниже — список всех табличек карты.</div>
                 <label>Надпись: <input type="text" id="sign-label" value="Инфо" maxlength="40"></label>
@@ -205,93 +254,126 @@
                 <canvas id="sign-preview" width="260" height="56" title="Предпросмотр таблички"></canvas>
                 <div id="sign-list"></div>
             </div>
-            
-            <div style="margin-top: 10px;">
-                <div class="legend"><div class="color-box" style="background:#013220;"></div> Лес</div>
-                <div class="legend"><div class="color-box" style="background:#ffd700;"></div> Штольня</div>
-                <div class="legend"><div class="color-box" style="background:#888888;"></div> Руины</div>
-                <div class="legend"><div class="color-box" style="background:#666666;"></div> Дорога</div>
-                <div class="legend"><div class="color-box" style="background:#00BFFF;"></div> Старт</div>
-                <div class="legend"><div class="color-box" style="background:#e8d9b0; border:1px solid #4a3620; box-sizing:border-box;"></div> Табличка</div>
+
+            <div id="ruin-panel">
+                <div class="hint">ЛКМ — поставить руину, ПКМ — удалить.<br>Тип, ширина, высота и поворот задаются ниже для каждой руины.</div>
+                <label>Тип новой:
+                    <select id="ruin-type-new"></select>
+                </label>
+                <div id="ruin-list"></div>
             </div>
-            <button id="tool-erase" onclick="setTool('erase')" style="width:100%; margin-top:10px; background:#5a1a1a; border-color:#8a2a2a;">Удалить (кисть)</button>
-            
-            <div id="start-panel">
-                <div class="hint">Клик = точка + направление.<br>Клик по маркеру = вращение.</div>
-                <label>X: <input type="number" id="start-x" step="1"></label>
-                <label>Y: <input type="number" id="start-y" step="1"></label>
-                <label>Угол (°): <input type="number" id="start-angle" step="1"></label>
-                <button id="start-remove" onclick="removePlayerStart()">🗑 Удалить старт</button>
+
+            <div id="object-panel">
+                <div class="hint">ЛКМ по объекту — выбрать и перенести.<br>Ниже — параметры выбранного объекта.</div>
+                <div id="object-panel-title">Объект не выбран</div>
+                <div id="object-panel-body"></div>
             </div>
+
+            <div id="inspector-empty">У этого инструмента нет дополнительных настроек.</div>
+
+            <details class="insp-group" id="group-world">
+                <summary>Параметры мира</summary>
+                <label style="margin-bottom: 8px;">Размер мира (км)
+                    <input type="number" id="world-size-km" value="9" min="0.5" max="100" step="0.01">
+                </label>
+                <label style="margin-bottom: 8px;">Мин. высота (м)
+                    <input type="number" id="min-height-m" value="0" min="0" max="8000" step="10">
+                </label>
+                <label style="margin-bottom: 8px;">Макс. высота (м)
+                    <input type="number" id="max-height-m" value="1400" min="0" max="8900" step="10">
+                </label>
+                <div class="fog-section">
+                    <div class="fog-title">🌫 Туман</div>
+                    <label style="margin-bottom: 6px;">Низ (м)
+                        <input type="number" id="fog-min-m" value="800" min="0" max="8000" step="50">
+                    </label>
+                    <label style="margin-bottom: 6px;">Верх (м)
+                        <input type="number" id="fog-max-m" value="1600" min="0" max="8000" step="50">
+                    </label>
+                    <label style="margin-bottom: 0;">Плотность (0–1)
+                        <input type="number" id="fog-density" value="0.75" min="0" max="1" step="0.05">
+                    </label>
+                </div>
+                <div id="settings-info"></div>
+                <button onclick="normalizeHeightRange()" style="width:100%; margin-top:8px; font-size:12px;">📐 Весь диапазон 8 бит</button>
+                <div id="source-info">Источник карты высот не загружен</div>
+            </details>
+
+            <details class="insp-group" id="group-geo">
+                <summary>Топопривязка углов</summary>
+                <div class="geo-section">
+                    <div class="geo-head"><span></span><span>Lat</span><span>Lng</span></div>
+                    <div class="geo-row"><span>СЗ</span><input type="text" id="geo-topLeft-lat" inputmode="decimal"><input type="text" id="geo-topLeft-lng" inputmode="decimal"></div>
+                    <div class="geo-row"><span>СВ</span><input type="text" id="geo-topRight-lat" inputmode="decimal"><input type="text" id="geo-topRight-lng" inputmode="decimal"></div>
+                    <div class="geo-row"><span>ЮЗ</span><input type="text" id="geo-bottomLeft-lat" inputmode="decimal"><input type="text" id="geo-bottomLeft-lng" inputmode="decimal"></div>
+                    <div class="geo-row"><span>ЮВ</span><input type="text" id="geo-bottomRight-lat" inputmode="decimal"><input type="text" id="geo-bottomRight-lng" inputmode="decimal"></div>
+                    <div class="geo-buttons">
+                        <button onclick="applyGeoPreset()">📍 Бештау</button>
+                        <button onclick="applyGeoToWorldSize()">⇄ Масштаб</button>
+                        <button onclick="clearGeo()" title="Очистить координаты">✕</button>
+                    </div>
+                    <div class="mini-note">EPSG:4326, десятичные градусы.<br>Штольне можно вписать точные координаты.</div>
+                </div>
+            </details>
+
+            <details class="insp-group" id="group-reference">
+                <summary>Подложка (образец)</summary>
+                <label class="load-label png" for="file-reference-png">🗺️ Загрузить карту-образец</label>
+                <input type="file" id="file-reference-png" accept="image/png,image/jpeg,image/webp">
+                <label style="flex-direction: row; align-items: center; gap: 6px; margin-bottom: 8px;">
+                    <input type="checkbox" id="reference-visible" style="width:auto;" checked> Показывать подложку
+                </label>
+                <label>Прозрачность: <span id="val-reference-opacity">60</span>%
+                    <input type="range" id="reference-opacity" min="0" max="100" value="60">
+                </label>
+                <button onclick="clearReference()" style="width:100%; margin-top:8px; font-size:12px;">✕ Убрать подложку</button>
+                <div class="mini-note">Слой лежит под лесом, дорогой и объектами.<br>В экспорт карты не попадает.<br>Подгонка — как у карты высот.</div>
+            </details>
+
+            <details class="insp-group" id="group-load">
+                <summary>Загрузить (для правки)</summary>
+                <label class="load-label png" for="file-heightmap-png">🖼️ Загрузить heightmap.png</label>
+                <input type="file" id="file-heightmap-png" accept="image/png,image/jpeg">
+                <label class="load-label" for="file-heightmap-js">📂 Загрузить heightmap_data.js</label>
+                <input type="file" id="file-heightmap-js" accept=".js">
+                <label class="load-label" for="file-objects-js">📂 Загрузить map_objects.js / forest_data.js</label>
+                <input type="file" id="file-objects-js" accept=".js">
+                <label style="font-size:12px; margin-top:6px;">Подгонка неквадратного источника
+                    <select id="fit-mode">
+                        <option value="stretch">Растянуть в квадрат</option>
+                        <option value="crop">Обрезать до квадрата</option>
+                    </select>
+                </label>
+            </details>
+
+            <details class="insp-group" id="group-export">
+                <summary>Экспорт</summary>
+                <div class="tool-group">
+                    <button onclick="exportHeightmapJS()" style="background:#2d5016; border-color:#4a7a24;">💾 Рельеф</button>
+                    <button onclick="exportObjectsJS()" style="background:#2d5016; border-color:#4a7a24;">💾 Объекты</button>
+                    <button onclick="exportForestJS()" style="background:#1a4028; border-color:#2a6040;">🌲 Лес</button>
+                    <button onclick="exportDetailJS()" style="background:#1a3a52; border-color:#2a5a80;">🔎 Детализация</button>
+                </div>
+                <label style="flex-direction: row; align-items: center; gap: 6px; margin-top: 8px; font-size: 12px;">
+                    <input type="checkbox" id="height-16bit" style="width:auto;"> 16-бит высоты (R+G)
+                </label>
+                <button onclick="clearAll()" style="width:100%; margin-top:10px;">Очистить всё</button>
+            </details>
+
+            <details class="insp-group" id="group-view">
+                <summary>Вид</summary>
+                <label style="flex-direction: row; align-items: center; gap: 6px; margin-bottom: 8px;">
+                    <input type="checkbox" id="road-preview" style="width:auto;"> Дорога как в игре (9 м)
+                </label>
+                <button onclick="centerView()" style="width:100%;">🔍 Сбросить вид (Центр)</button>
+                <div id="zoom-info" style="margin-top:8px;">Масштаб: 100%</div>
+                <div class="mini-note" style="text-align:center;">Колесо — зум<br>Средняя / Пробел+ЛКМ — панорама<br>Ctrl+Z / Ctrl+Y — откат и возврат<br>1…9, 0, M — выбор инструмента</div>
+            </details>
         </div>
 
-        <div>
-            <h3>Вид</h3>
-            <label style="flex-direction: row; align-items: center; gap: 6px; margin-bottom: 8px;">
-                <input type="checkbox" id="road-preview" style="width:auto;"> Дорога как в игре (9 м)
-            </label>
-            <button onclick="centerView()" style="width:100%;">🔍 Сбросить вид (Центр)</button>
-            <div id="zoom-info" style="margin-top:8px;">Масштаб: 100%</div>
-            <div style="font-size:11px; color:#777; margin-top:4px; text-align:center;">Колесо — зум<br>Средняя / Пробел+ЛКМ — панорама<br>Ctrl+Z / Ctrl+Y — откат и возврат</div>
-        </div>
-
-        <div>
-            <h3>Подложка (образец)</h3>
-            <label class="load-label png" for="file-reference-png">🗺️ Загрузить карту-образец</label>
-            <input type="file" id="file-reference-png" accept="image/png,image/jpeg,image/webp">
-            <label style="flex-direction: row; align-items: center; gap: 6px; margin-bottom: 8px;">
-                <input type="checkbox" id="reference-visible" style="width:auto;" checked> Показывать подложку
-            </label>
-            <label>Прозрачность: <span id="val-reference-opacity">60</span>%
-                <input type="range" id="reference-opacity" min="0" max="100" value="60">
-            </label>
-            <button onclick="clearReference()" style="width:100%; margin-top:8px; font-size:12px;">✕ Убрать подложку</button>
-            <div style="font-size:11px; color:#777; margin-top:6px; line-height:1.4;">
-                Слой лежит под лесом, дорогой и объектами.<br>В экспорт карты не попадает.<br>Подгонка — как у карты высот.
-            </div>
-        </div>
-
-        <div>
-            <h3>Загрузить (для правки)</h3>
-            <label class="load-label png" for="file-heightmap-png">🖼️ Загрузить heightmap.png</label>
-            <input type="file" id="file-heightmap-png" accept="image/png,image/jpeg">
-            <label class="load-label" for="file-heightmap-js">📂 Загрузить heightmap_data.js</label>
-            <input type="file" id="file-heightmap-js" accept=".js">
-            <label class="load-label" for="file-objects-js">📂 Загрузить map_objects.js / forest_data.js</label>
-            <input type="file" id="file-objects-js" accept=".js">
-            <label style="font-size:12px; margin-top:6px;">Подгонка неквадратного источника
-                <select id="fit-mode">
-                    <option value="stretch">Растянуть в квадрат</option>
-                    <option value="crop">Обрезать до квадрата</option>
-                </select>
-            </label>
-        </div>
-
-        <div>
-            <h3>Сохранить</h3>
-            <div class="tool-group">
-                <button onclick="exportHeightmapJS()" style="background:#2d5016; border-color:#4a7a24;">💾 Рельеф</button>
-                <button onclick="exportObjectsJS()" style="background:#2d5016; border-color:#4a7a24;">💾 Объекты</button>
-                <button onclick="exportForestJS()" style="background:#1a4028; border-color:#2a6040;">🌲 Лес</button>
-                <button onclick="exportDetailJS()" style="background:#1a3a52; border-color:#2a5a80;">🔎 Детализация</button>
-            </div>
-            <label style="flex-direction: row; align-items: center; gap: 6px; margin-top: 8px; font-size: 12px;">
-                <input type="checkbox" id="height-16bit" style="width:auto;"> 16-бит высоты (R+G)
-            </label>
-            <button onclick="clearAll()" style="width:100%; margin-top:10px;">Очистить всё</button>
-            <div id="status"></div>
-        </div>
+        <div id="status"></div>
     </div>
 
-    <div id="canvas-container">
-        <div id="canvas-wrapper">
-            <canvas id="baseCanvas" width="512" height="512"></canvas>
-            <canvas id="refCanvas" width="512" height="512"></canvas>
-        </div>
-        <!-- Слой наложения живёт вне wrapper: он рисуется в экранных пикселях -->
-        <canvas id="overlayCanvas" width="512" height="512"></canvas>
-    </div>
-    
     <div id="coords">X: 0, Y: 0</div>
 
     <script>
@@ -848,7 +930,11 @@
         }
 
         ['world-size-km', 'min-height-m', 'max-height-m', 'fog-min-m', 'fog-max-m', 'fog-density'].forEach(id => {
-            document.getElementById(id).addEventListener('input', updateSettingsInfo);
+            document.getElementById(id).addEventListener('input', () => {
+                updateSettingsInfo();
+                // Размер мира задаёт шкалу в километрах — перерисовываем сразу
+                if (id === 'world-size-km') drawOverlay();
+            });
         });
 
         // === СТАРТ ИГРОКА ===
@@ -1267,7 +1353,464 @@
             });
         });
 
+        // === РУИНЫ ===
+        // Руина — не точка, а набор объёмных каменных фрагментов: куб,
+        // параллелепипед, бетонная панель, арка и составные развалины здания.
+        // Размеры заданы в пикселях карты (не в метрах): мир измеряется
+        // километрами, и руина в реальных метрах была бы мельче пикселя.
+        const RUIN_TYPES = [
+            { id: 'cube',  name: '🧱 Куб',              w: 9,  d: 9,  h: 9,  tone: 0.62 },
+            { id: 'block', name: '🧱 Параллелепипед',   w: 18, d: 9,  h: 9,  tone: 0.58 },
+            { id: 'panel', name: '🧱 Бетонная панель',  w: 20, d: 3,  h: 15, tone: 0.66 },
+            { id: 'arch',  name: '🏛 Арка',             w: 18, d: 6,  h: 15, tone: 0.6 },
+            { id: 'wreck', name: '🧱 Развалины здания', w: 22, d: 16, h: 9,  tone: 0.55 }
+        ];
+        const RUIN_TYPE_BY_ID = {};
+        for (const t of RUIN_TYPES) RUIN_TYPE_BY_ID[t.id] = t;
+        const DEFAULT_RUIN = RUIN_TYPE_BY_ID.block;
+
+        // Иконки руин на карте рисуем уменьшенными: реальные размеры (до 20 px
+        // карты) закрывали бы рельеф и соседние объекты.
+        const RUIN_ICON_SCALE = 0.3;
+
+        // Старые карты хранили руину без kind — такие читаются как параллелепипед.
+        function ruinTypeInfo(r) {
+            return RUIN_TYPE_BY_ID[r && r.kind] || DEFAULT_RUIN;
+        }
+
+        function getRuins() {
+            return mapObjects.filter(obj => obj.type === 'ruin');
+        }
+
+        // Детерминированный «шум» 0..1: рисунок развалин задаётся seed-ом и не
+        // меняется между перерисовками.
+        function hash01(seed, a, b) {
+            let h = (seed * 374761393 + a * 668265263 + b * 1442695040) | 0;
+            h = Math.imul(h ^ (h >>> 13), 1274126177);
+            h = (h ^ (h >>> 16)) >>> 0;
+            return h / 4294967296;
+        }
+
+        // shade — множитель освещённости грани (0..1+)
+        function toneColor(t, shade) {
+            const v = Math.max(0, Math.min(1, t * shade));
+            const g = Math.round(90 + v * 130);
+            return `rgb(${g}, ${Math.round(g * 0.97)}, ${Math.round(g * 0.9)})`;
+        }
+
+        // Под-блоки руины в локальных координатах (x — вдоль, z — поперёк, px
+        // карты). Общая функция для отрисовки и для расчёта радиуса попадания.
+        function ruinPieces(r) {
+            const info = ruinTypeInfo(r);
+            const w = r.w || info.w;
+            const d = r.d || info.d;
+            const h = r.height || info.h;
+            const pieces = [];
+            if (info.id === 'arch') {
+                // Две стойки и перекладина над проёмом
+                const t = Math.max(2, w * 0.2);
+                const lintelH = Math.max(2, h * 0.28);
+                pieces.push({ x: -w / 2 + t / 2, z: 0, w: t, d, h: h - lintelH, elev: 0, tone: info.tone });
+                pieces.push({ x:  w / 2 - t / 2, z: 0, w: t, d, h: h - lintelH, elev: 0, tone: info.tone - 0.04 });
+                pieces.push({ x: 0, z: 0, w, d: d * 0.6, h: lintelH, elev: h - lintelH, tone: info.tone + 0.06 });
+            } else if (info.id === 'wreck') {
+                // 3–6 обломков разного размера и высоты
+                const n = Math.max(3, Math.min(6, r.pieces || 4));
+                const seed = r.seed || 1;
+                for (let i = 0; i < n; i++) {
+                    const pw = w * (0.3 + hash01(seed, i, 1) * 0.4);
+                    const pd = d * (0.3 + hash01(seed, i, 2) * 0.4);
+                    pieces.push({
+                        x: (hash01(seed, i, 3) - 0.5) * Math.max(0, w - pw),
+                        z: (hash01(seed, i, 4) - 0.5) * Math.max(0, d - pd),
+                        w: pw, d: pd,
+                        h: h * (0.35 + hash01(seed, i, 5) * 0.55),
+                        elev: 0,
+                        tone: info.tone + (hash01(seed, i, 6) - 0.5) * 0.2
+                    });
+                }
+            } else {
+                pieces.push({ x: 0, z: 0, w, d, h, elev: 0, tone: info.tone });
+            }
+            return pieces;
+        }
+
+        // Радиус руины на карте (px): по нему работают наведение, ластик и правка.
+        function ruinRadiusPx(r) {
+            let rad = 4;
+            for (const p of ruinPieces(r)) {
+                const dx = Math.abs(p.x) + p.w / 2;
+                const dz = Math.abs(p.z) + p.d / 2;
+                rad = Math.max(rad, Math.hypot(dx, dz));
+            }
+            // Радиус — по нарисованной (уменьшенной) иконке, но не меньше 4 px,
+            // иначе крошечную руину не выбрать мышью.
+            return Math.max(4, rad * RUIN_ICON_SCALE);
+        }
+
+        // Псевдообъём в плане: нижний контур + поднятая на высоту верхняя грань.
+        // «Верх» уезжает к северу карты (в экранных координатах), поэтому при
+        // повороте руины он не крутится вместе с ней.
+        function drawRuin(g, r, px, py, scale) {
+            scale *= RUIN_ICON_SCALE;
+            const yaw = r.angle || 0;
+            const cos = Math.cos(yaw), sin = Math.sin(yaw);
+            const pieces = ruinPieces(r).slice()
+                .sort((a, b) => (a.elev - b.elev) || (a.z - b.z));
+            for (const p of pieces) {
+                const cx = px + (p.x * cos - p.z * sin) * scale;
+                const cy = py + (p.x * sin + p.z * cos) * scale;
+                const hw = p.w * scale / 2, hd = p.d * scale / 2;
+                const lift = (p.h + p.elev) * scale;
+                const base = [[-hw, -hd], [hw, -hd], [hw, hd], [-hw, hd]].map(([ax, az]) => [
+                    cx + ax * cos - az * sin,
+                    cy + ax * sin + az * cos
+                ]);
+                const top = base.map(([x, y]) => [x, y - lift]);
+                // Боковые грани — разной освещённости, чтобы читался объём
+                for (let i = 0; i < 4; i++) {
+                    const a = base[i], b = base[(i + 1) % 4];
+                    const ta = top[i], tb = top[(i + 1) % 4];
+                    g.beginPath();
+                    g.moveTo(a[0], a[1]);
+                    g.lineTo(b[0], b[1]);
+                    g.lineTo(tb[0], tb[1]);
+                    g.lineTo(ta[0], ta[1]);
+                    g.closePath();
+                    g.fillStyle = toneColor(p.tone, 0.6 + i * 0.07);
+                    g.fill();
+                }
+                g.beginPath();
+                g.moveTo(top[0][0], top[0][1]);
+                for (let i = 1; i < 4; i++) g.lineTo(top[i][0], top[i][1]);
+                g.closePath();
+                g.fillStyle = toneColor(p.tone, 1.05);
+                g.fill();
+                g.strokeStyle = 'rgba(20, 18, 16, 0.45)';
+                g.lineWidth = 1;
+                g.stroke();
+            }
+        }
+
+        function fillRuinTypeSelects() {
+            const sel = document.getElementById('ruin-type-new');
+            if (!sel || sel.options.length) return;
+            for (const t of RUIN_TYPES) {
+                const o = document.createElement('option');
+                o.value = t.id;
+                o.textContent = t.name;
+                sel.appendChild(o);
+            }
+            sel.value = 'block';
+        }
+        fillRuinTypeSelects();
+
+        // Список всех руин карты: тип, ширина, высота, поворот, рисунок, удаление
+        function updateRuinUI() {
+            const list = document.getElementById('ruin-list');
+            if (!list) return;
+            const ruins = getRuins();
+            list.innerHTML = '';
+            if (ruins.length === 0) {
+                list.innerHTML = '<div style="font-size:11px; color:#777;">Руин пока нет</div>';
+                return;
+            }
+            ruins.forEach((r, i) => {
+                const row = document.createElement('div');
+                row.className = 'ruin-row';
+
+                const head = document.createElement('div');
+                head.className = 'adit-row-title';
+                const num = document.createElement('span');
+                num.textContent = `#${i + 1} ${ruinTypeInfo(r).name}`;
+                const pos = document.createElement('span');
+                pos.textContent = `X ${Math.round(r.x)}, Y ${Math.round(r.y)}`;
+                head.appendChild(num);
+                head.appendChild(pos);
+                row.appendChild(head);
+
+                const line = document.createElement('div');
+                line.className = 'ruin-row-line';
+
+                const kindSel = document.createElement('select');
+                for (const t of RUIN_TYPES) {
+                    const o = document.createElement('option');
+                    o.value = t.id;
+                    o.textContent = t.name;
+                    kindSel.appendChild(o);
+                }
+                kindSel.value = ruinTypeInfo(r).id;
+                kindSel.addEventListener('change', () => {
+                    const t = RUIN_TYPE_BY_ID[kindSel.value] || DEFAULT_RUIN;
+                    r.kind = t.id;
+                    r.w = t.w;
+                    r.d = t.d;
+                    r.height = t.h;
+                    gestureChanged = true;
+                    updateRuinUI();
+                    updateObjectPanel();
+                    drawOverlay();
+                });
+                line.appendChild(kindSel);
+
+                const mkNum = (value, min, max, set) => {
+                    const inp = document.createElement('input');
+                    inp.type = 'number';
+                    inp.min = min;
+                    inp.max = max;
+                    inp.step = 1;
+                    inp.value = Math.round(value);
+                    inp.title = 'Размер в пикселях карты';
+                    inp.addEventListener('change', () => {
+                        const v = parseFloat(inp.value);
+                        if (!isFinite(v)) return;
+                        set(Math.max(min, Math.min(max, v)));
+                        gestureChanged = true;
+                        drawOverlay();
+                    });
+                    return inp;
+                };
+                line.appendChild(mkNum(r.w || ruinTypeInfo(r).w, 2, 60, v => { r.w = v; }));
+                line.appendChild(mkNum(r.height || ruinTypeInfo(r).h, 2, 40, v => { r.height = v; }));
+
+                const yawBtn = document.createElement('button');
+                yawBtn.textContent = '🔄';
+                yawBtn.title = 'Случайный поворот';
+                yawBtn.addEventListener('click', () => {
+                    r.angle = Math.random() * Math.PI * 2;
+                    gestureChanged = true;
+                    drawOverlay();
+                });
+                line.appendChild(yawBtn);
+
+                const seedBtn = document.createElement('button');
+                seedBtn.textContent = '🎲';
+                seedBtn.title = 'Другой рисунок развалин';
+                seedBtn.addEventListener('click', () => {
+                    r.seed = Math.floor(Math.random() * 1e6);
+                    gestureChanged = true;
+                    drawOverlay();
+                });
+                line.appendChild(seedBtn);
+
+                const delBtn = document.createElement('button');
+                delBtn.textContent = '🗑';
+                delBtn.title = 'Удалить руину';
+                delBtn.addEventListener('click', () => {
+                    mapObjects = mapObjects.filter(o => o !== r);
+                    gestureChanged = true;
+                    updateRuinUI();
+                    drawOverlay();
+                });
+                line.appendChild(delBtn);
+
+                row.appendChild(line);
+                list.appendChild(row);
+            });
+        }
+
+        // === ПАНЕЛЬ ПАРАМЕТРОВ ВЫБРАННОГО ОБЪЕКТА ===
+        // Открывается инструментом «Правка / перенос»: клик по объекту выбирает
+        // его, ниже можно сменить тип (для руин) и размеры.
+        let selectedObject = null;
+
+        const OBJECT_TYPE_NAMES = {
+            tree: '🌳 Дерево',
+            adit: '⛏ Штольня',
+            sign: '🪧 Табличка',
+            road: '🛣 Дорога'
+        };
+
+        function objectPanelTitle(obj) {
+            if (!obj) return 'Объект не выбран';
+            if (obj.type === 'ruin') return '🧱 Руины — ' + ruinTypeInfo(obj).name;
+            return OBJECT_TYPE_NAMES[obj.type] || obj.type;
+        }
+
+        // Числовой параметр объекта: подпись + поле + приведение в диапазон
+        function objNumField(grid, id, label, value, min, max, step, onSet) {
+            const wrap = document.createElement('label');
+            wrap.textContent = label;
+            const inp = document.createElement('input');
+            inp.type = 'number';
+            inp.id = id;
+            inp.min = min;
+            inp.max = max;
+            inp.step = step;
+            inp.value = Math.round(value);
+            inp.addEventListener('change', () => {
+                const v = parseFloat(inp.value);
+                if (!isFinite(v)) return;
+                onSet(Math.max(min, Math.min(max, v)));
+                gestureChanged = true;
+                drawOverlay();
+            });
+            wrap.appendChild(inp);
+            grid.appendChild(wrap);
+            return inp;
+        }
+
+        function objTextField(grid, id, label, value, onSet) {
+            const wrap = document.createElement('label');
+            wrap.textContent = label;
+            wrap.style.gridColumn = '1 / -1';
+            const inp = document.createElement('input');
+            inp.type = 'text';
+            inp.id = id;
+            inp.value = value || '';
+            inp.addEventListener('change', () => {
+                onSet(inp.value);
+                gestureChanged = true;
+                drawOverlay();
+            });
+            wrap.appendChild(inp);
+            grid.appendChild(wrap);
+            return inp;
+        }
+
+        function updateObjectPanel() {
+            const panel = document.getElementById('object-panel');
+            const title = document.getElementById('object-panel-title');
+            const body = document.getElementById('object-panel-body');
+            if (!panel || !title || !body) return;
+            panel.classList.toggle('visible', currentTool === 'move');
+            title.textContent = objectPanelTitle(selectedObject);
+            body.innerHTML = '';
+
+            const obj = selectedObject;
+            if (!obj) {
+                const tip = document.createElement('div');
+                tip.style.cssText = 'font-size:11px; color:#777; line-height:1.4;';
+                tip.textContent = 'Кликните по объекту на карте, чтобы изменить его тип и размеры. Del — удалить выбранный объект.';
+                body.appendChild(tip);
+                return;
+            }
+
+            // Тип объекта. Меняется только у руин: у остальных он задаётся
+            // инструментом, которым объект поставлен.
+            if (obj.type === 'ruin') {
+                const wrap = document.createElement('label');
+                wrap.textContent = 'Тип';
+                const sel = document.createElement('select');
+                sel.id = 'obj-kind';
+                for (const t of RUIN_TYPES) {
+                    const o = document.createElement('option');
+                    o.value = t.id;
+                    o.textContent = t.name;
+                    sel.appendChild(o);
+                }
+                sel.value = ruinTypeInfo(obj).id;
+                sel.addEventListener('change', () => {
+                    const t = RUIN_TYPE_BY_ID[sel.value] || DEFAULT_RUIN;
+                    obj.kind = t.id;
+                    obj.w = t.w;
+                    obj.d = t.d;
+                    obj.height = t.h;
+                    gestureChanged = true;
+                    updateRuinUI();
+                    updateObjectPanel();
+                    drawOverlay();
+                });
+                wrap.appendChild(sel);
+                body.appendChild(wrap);
+            }
+
+            const grid = document.createElement('div');
+            grid.id = 'obj-grid';
+            body.appendChild(grid);
+
+            if (obj.type === 'road') {
+                const info = document.createElement('div');
+                info.style.cssText = 'font-size:11px; color:#aaa;';
+                info.textContent = `Точек: ${obj.points ? obj.points.length : 0}`;
+                body.appendChild(info);
+                return;
+            }
+
+            objNumField(grid, 'obj-x', 'X', obj.x, 0, SIZE, 1, v => { obj.x = v; });
+            objNumField(grid, 'obj-y', 'Y', obj.y, 0, SIZE, 1, v => { obj.y = v; });
+
+            if (obj.type === 'ruin') {
+                const info = ruinTypeInfo(obj);
+                objNumField(grid, 'obj-w', 'Ширина (px)', obj.w || info.w, 2, 60, 1, v => { obj.w = v; });
+                objNumField(grid, 'obj-d', 'Глубина (px)', obj.d || info.d, 1, 60, 1, v => { obj.d = v; });
+                objNumField(grid, 'obj-h', 'Высота (px)', obj.height || info.h, 2, 40, 1, v => { obj.height = v; });
+                objNumField(grid, 'obj-angle', 'Угол (°)', (obj.angle || 0) * 180 / Math.PI, -360, 360, 1, v => {
+                    obj.angle = v * Math.PI / 180;
+                });
+            } else if (obj.type === 'adit') {
+                objTextField(grid, 'obj-label', 'Название', obj.label || '', v => { obj.label = v; updateAditUI(); });
+                objTextField(grid, 'obj-url', 'Ссылка', obj.url || '', v => { obj.url = v; updateAditUI(); });
+            } else if (obj.type === 'sign') {
+                objTextField(grid, 'obj-label', 'Надпись', obj.label || '', v => { obj.label = v; updateSignUI(); });
+            }
+        }
+
+        // Удаление выбранного объекта клавишей Del/Backspace в инструменте «Правка / перенос».
+        // Снимок берётся до правки, поэтому удаление отменяется обычным Ctrl+Z.
+        function deleteSelectedObject() {
+            const obj = selectedObject;
+            if (!obj) return false;
+            const idx = mapObjects.indexOf(obj);
+            if (idx < 0) return false;
+            pushHistory();
+            mapObjects.splice(idx, 1);
+            if (drag && drag.obj === obj) drag = null;
+            selectedObject = null;
+            if (obj.type === 'adit') updateAditUI();
+            if (obj.type === 'sign') updateSignUI();
+            updateRuinUI();
+            updateObjectPanel();
+            drawOverlay();
+            setStatus('🗑 Удалено: ' + objectPanelTitle(obj));
+            return true;
+        }
+
+        // При перетаскивании двигаем только поля X/Y — панель не пересобирается
+        // на каждом движении мыши.
+        function syncObjectPanelPos() {
+            const obj = selectedObject;
+            if (!obj) return;
+            const fx = document.getElementById('obj-x');
+            const fy = document.getElementById('obj-y');
+            if (fx) fx.value = Math.round(obj.x);
+            if (fy) fy.value = Math.round(obj.y);
+        }
+
         // === ИНСТРУМЕНТЫ ===
+        // Контекстная шапка правой панели: название и подсказка по управлению
+        const TOOL_INFO = {
+            raise:  { title: 'Поднять рельеф', hint: 'ЛКМ + протяжка — поднять рельеф. Радиус, скорость и гребни — в блоке «Кисть».' },
+            lower:  { title: 'Опустить рельеф', hint: 'ЛКМ + протяжка — опустить рельеф. Радиус и скорость — в блоке «Кисть».' },
+            tree:   { title: 'Дерево', hint: 'ЛКМ — поставить дерево, ПКМ — убрать ближайшее.' },
+            adit:   { title: 'Штольня', hint: 'ЛКМ — поставить штольню, ПКМ — удалить ближайшую. Название и ссылка — ниже.' },
+            ruin:   { title: 'Руины', hint: 'ЛКМ — поставить руину, ПКМ — удалить. Тип и размеры — ниже или в списке руин.' },
+            road:   { title: 'Дорога', hint: 'ЛКМ + протяжка — нарисовать дорогу; отпустите кнопку, чтобы завершить. Конец новой дороги липнет к концу существующей.' },
+            forest: { title: 'Лес (кисть)', hint: 'ЛКМ — рисовать лес, ПКМ — стирать только деревья. Плотность — ниже, радиус — в блоке «Кисть».' },
+            sign:   { title: 'Табличка', hint: 'ЛКМ — поставить табличку, ПКМ — удалить ближайшую. Надпись, иконка и цвета — ниже.' },
+            start:  { title: 'Старт игрока', hint: 'Клик — точка старта и направление. Клик по маркеру — поворот.' },
+            move:   { title: 'Правка / перенос', hint: 'ЛКМ по объекту — выбрать и перенести, Del — удалить выбранный. Вершина дороги — изгиб, кружок середины — новая точка.' },
+            erase:  { title: 'Удалить (кисть)', hint: 'ЛКМ или ПКМ + протяжка — стирать объекты под кистью. Радиус — в блоке «Кисть».' }
+        };
+        const TOOL_HOTKEYS = {
+            Digit1: 'raise', Digit2: 'lower', Digit3: 'tree', Digit4: 'adit',
+            Digit5: 'ruin', Digit6: 'road', Digit7: 'forest', Digit8: 'sign',
+            Digit9: 'start', Digit0: 'erase', KeyM: 'move'
+        };
+        const BRUSH_TOOLS = new Set(['raise', 'lower', 'forest', 'erase']);
+        const TOOL_PANEL_TOOLS = new Set(['start', 'forest', 'adit', 'sign', 'ruin', 'move']);
+
+        function updateInspectorChrome(tool) {
+            const info = TOOL_INFO[tool] || { title: tool, hint: '' };
+            document.getElementById('inspector-title').textContent = info.title;
+            document.getElementById('inspector-hint').textContent = info.hint;
+            document.getElementById('brush-section').classList.toggle('visible', BRUSH_TOOLS.has(tool));
+            const hasPanel = TOOL_PANEL_TOOLS.has(tool);
+            document.getElementById('inspector-empty').classList.toggle('visible', !hasPanel && !BRUSH_TOOLS.has(tool));
+            const scroller = document.getElementById('inspector-scroll');
+            if (scroller) scroller.scrollTop = 0;
+        }
+
         function setTool(tool) {
             currentTool = tool;
             currentRoadPoints = [];
@@ -1286,9 +1829,14 @@
             document.getElementById('forest-panel').classList.toggle('visible', tool === 'forest');
             document.getElementById('adit-panel').classList.toggle('visible', tool === 'adit');
             document.getElementById('sign-panel').classList.toggle('visible', tool === 'sign');
+            document.getElementById('ruin-panel').classList.toggle('visible', tool === 'ruin');
+            updateInspectorChrome(tool);
+            if (tool !== 'move') selectedObject = null;
+            updateObjectPanel();
             if (tool === 'start') updateStartUI();
             if (tool === 'adit') updateAditUI();
             if (tool === 'sign') { updateSignUI(); updateSignPreview(); }
+            if (tool === 'ruin') updateRuinUI();
             drawOverlay();
         }
 
@@ -1394,6 +1942,16 @@
                 if (e.code === 'KeyZ' && !e.shiftKey) { e.preventDefault(); undoAction(); return; }
                 if (e.code === 'KeyY' || (e.code === 'KeyZ' && e.shiftKey)) { e.preventDefault(); redoAction(); return; }
             }
+            // Del/Backspace в инструменте «Правка / перенос» удаляет выбранный объект
+            if (!inField && !e.ctrlKey && !e.metaKey && !e.altKey &&
+                (e.code === 'Delete' || e.code === 'Backspace')) {
+                if (currentTool === 'move' && deleteSelectedObject()) { e.preventDefault(); return; }
+            }
+            // Быстрый выбор инструмента: 1…9, 0 — ластик, M — правка
+            if (!inField && !e.ctrlKey && !e.metaKey && !e.altKey) {
+                const tool = TOOL_HOTKEYS[e.code];
+                if (tool) { e.preventDefault(); setTool(tool); return; }
+            }
             if (e.code === 'Space') {
                 isSpacePressed = true;
                 if (!isPanning) overlayCanvas.style.cursor = 'grab';
@@ -1424,8 +1982,10 @@
                     isRightDrag = true;
                     drawOverlay();
                 } else if (currentTool === 'tree' || currentTool === 'adit' || currentTool === 'ruin' || currentTool === 'sign') {
-                    // Удалить один ближайший объект
-                    eraseSingleObjectAt(pos.x, pos.y);
+                    // Удалить один ближайший объект того же типа, что и инструмент
+                    eraseSingleObjectAt(pos.x, pos.y, currentTool);
+                    // Без этого mouseup не завершит жест и удаление не попадёт в историю
+                    isRightDrag = true;
                     drawOverlay();
                 } else if (currentTool === 'erase') {
                     eraseAt(pos.x, pos.y);
@@ -1442,7 +2002,11 @@
 
             // ── ЛКМ: правка и перетаскивание ──
             if (currentTool === 'move') {
-                if (beginMoveDrag(pos)) drawOverlay();
+                const grabbed = beginMoveDrag(pos);
+                // Панель параметров относится к объекту, который сейчас тащим/выбрали
+                selectedObject = (grabbed && drag && drag.kind === 'object') ? drag.obj : null;
+                updateObjectPanel();
+                drawOverlay();
                 return;
             }
 
@@ -1631,6 +2195,17 @@
             const aditAngle = type === 'adit' ? Math.random() * Math.PI * 2 : 0;
             const obj = { type, x, y, angle, aditAngle };
             if (type === 'sign') delete obj.aditAngle;
+            if (type === 'ruin') {
+                delete obj.aditAngle;
+                const sel = document.getElementById('ruin-type-new');
+                const info = RUIN_TYPE_BY_ID[sel && sel.value] || DEFAULT_RUIN;
+                obj.kind = info.id;
+                obj.w = info.w;
+                obj.d = info.d;
+                obj.height = info.h;
+                obj.seed = Math.floor(Math.random() * 1e6);
+                obj.pieces = 4;
+            }
             if (type === 'adit') {
                 obj.label = getNewAditLabel();
                 obj.url = getNewAditUrl();
@@ -1638,6 +2213,7 @@
             if (type === 'sign') Object.assign(obj, getNewSignSettings());
             mapObjects.push(obj);
             if (type === 'sign') updateSignUI();
+            if (type === 'ruin') updateRuinUI();
             gestureChanged = true;
             if (type === 'adit') updateAditUI();
             drawOverlay();
@@ -1650,8 +2226,10 @@
                 if (obj.type === 'road') {
                     return !obj.points.some(p => Math.hypot(p.x - cx, p.y - cy) < Math.max(brushSize, 15));
                 }
-                // Одиночные объекты стираются точным кликом, лес — кистью ниже
-                const keep = Math.hypot(obj.x - cx, obj.y - cy) > 15;
+                // Одиночные объекты стираются точным кликом, лес — кистью ниже.
+                // Руина крупнее маркера, поэтому у неё свой радиус.
+                const reach = obj.type === 'ruin' ? Math.max(15, ruinRadiusPx(obj)) : 15;
+                const keep = Math.hypot(obj.x - cx, obj.y - cy) > reach;
                 if (!keep && obj.type === 'adit') aditRemoved = true;
                 if (!keep && obj.type === 'sign') signRemoved = true;
                 return keep;
@@ -1660,6 +2238,7 @@
             if (mapObjects.length !== before) gestureChanged = true;
             if (mapObjects.length !== before && aditRemoved) updateAditUI();
             if (mapObjects.length !== before && signRemoved) updateSignUI();
+            if (mapObjects.length !== before) updateRuinUI();
         }
 
         // Ластик леса: стирает только ячейки маски в радиусе кисти
@@ -1667,16 +2246,25 @@
             clearForestCircle(cx, cy, brushSize);
         }
 
-        // Удаление одного ближайшего объекта (дерево/штольня/руины) в радиусе 20 px
-        function eraseSingleObjectAt(x, y) {
-            const RADIUS = 20;
+        // Удаление одного объекта по ПКМ: удаляется ТОЛЬКО объект того типа,
+        // который выбран инструментом. Раньше порядок был «сначала штольня/
+        // руина/табличка, иначе ближайшее дерево», поэтому ПКМ по дереву рядом
+        // с руиной стирал руину.
+        function eraseSingleObjectAt(x, y, tool) {
+            // Допуск в экранных px — при отдалении ПКМ не должен мазать
+            const RADIUS = 20 / Math.max(0.3, zoom);
+            if (tool === 'tree') {
+                clearNearestForestCell(x, y, RADIUS);
+                return;
+            }
             let closestIdx = -1;
-            let closestDist = RADIUS;
+            let closestDist = Infinity;
             for (let i = 0; i < mapObjects.length; i++) {
                 const obj = mapObjects[i];
-                if (obj.type !== 'adit' && obj.type !== 'ruin' && obj.type !== 'sign') continue;
+                if (obj.type !== tool) continue;
                 const d = Math.hypot(obj.x - x, obj.y - y);
-                if (d < closestDist) {
+                const reach = obj.type === 'ruin' ? Math.max(RADIUS, ruinRadiusPx(obj)) : RADIUS;
+                if (d <= reach && d < closestDist) {
                     closestDist = d;
                     closestIdx = i;
                 }
@@ -1686,9 +2274,7 @@
                 gestureChanged = true;
                 if (removed.type === 'adit') updateAditUI();
                 if (removed.type === 'sign') updateSignUI();
-            } else {
-                // ближайшая занятая ячейка леса
-                clearNearestForestCell(x, y, RADIUS);
+                if (removed.type === 'ruin') updateRuinUI();
             }
         }
 
@@ -1869,7 +2455,8 @@
             for (const obj of mapObjects) {
                 if (obj.type !== 'adit' && obj.type !== 'ruin' && obj.type !== 'sign') continue;
                 const d = Math.hypot(obj.x - x, obj.y - y);
-                if (d <= radius && (!best || d < best.dist)) best = { obj, dist: d };
+                const reach = obj.type === 'ruin' ? Math.max(radius, ruinRadiusPx(obj)) : radius;
+                if (d <= reach && (!best || d < best.dist)) best = { obj, dist: d };
             }
             return best;
         }
@@ -1969,6 +2556,7 @@
                 drag.obj.y = fixed(pos.y + drag.dy);
                 gestureChanged = true;
                 if (drag.obj.type === 'adit') updateAditUI();
+                syncObjectPanelPos();
                 return true;
             }
             if (drag.kind === 'roadVertex') {
@@ -2021,6 +2609,7 @@
             }
             if (d.kind === 'object' && d.obj.type === 'adit') updateAditUI();
             if (d.kind === 'object' && d.obj.type === 'sign') updateSignUI();
+            if (d.kind === 'object') { updateRuinUI(); updateObjectPanel(); }
             endGesture();
             drawOverlay();
         }
@@ -2084,6 +2673,109 @@
         }
 
         roadPreviewCheckbox.addEventListener('change', () => drawOverlay());
+
+        // === ШКАЛА В КИЛОМЕТРАХ ПО ПЕРИМЕТРУ ХОЛСТА ===
+        // Деления привязаны к краям карты: 0 км — левый/верхний край, размер
+        // мира — правый/нижний. Шаг подбирается так, чтобы подписи не слипались
+        // при любом масштабе, а видимый диапазон считается по pan/zoom.
+        const RULER_T = 20;            // толщина полосы шкалы, экранные px
+        const RULER_MIN_SPACING = 64;  // минимум экранных px между подписями
+
+        function rulerStepKm(kmPerPx) {
+            const raw = RULER_MIN_SPACING * kmPerPx;
+            const steps = [0.05, 0.1, 0.2, 0.25, 0.5, 1, 2, 2.5, 5, 10, 20, 25, 50, 100];
+            for (const s of steps) if (s >= raw) return s;
+            return steps[steps.length - 1];
+        }
+
+        // 0.5 → «0.5», 2 → «2»: без хвостовых нулей
+        function kmText(v) {
+            if (Math.abs(v - Math.round(v)) < 1e-9) return String(Math.round(v));
+            return String(parseFloat(v.toFixed(3)));
+        }
+
+        function drawKilometerRulers(vw, vh, sx, sy) {
+            const worldKm = worldSizeMeters() / 1000;
+            if (!(worldKm > 0)) return;
+            const kmPerPx = worldKm / SIZE;
+            // Шаг считаем по экранным пикселям: при отдалении подписи должны редеть
+            const step = rulerStepKm(worldKm / Math.max(1e-6, SIZE * zoom));
+            const t = RULER_T;
+
+            // Полосы по периметру: полупрозрачные, карта под ними читается
+            ctxOverlay.fillStyle = 'rgba(16, 18, 20, 0.72)';
+            ctxOverlay.fillRect(0, 0, vw, t);
+            ctxOverlay.fillRect(0, vh - t, vw, t);
+            ctxOverlay.fillRect(0, t, t, Math.max(0, vh - t * 2));
+            ctxOverlay.fillRect(vw - t, t, t, Math.max(0, vh - t * 2));
+
+            // Внутренняя рамка полос
+            ctxOverlay.strokeStyle = 'rgba(255, 255, 255, 0.18)';
+            ctxOverlay.lineWidth = 1;
+            ctxOverlay.beginPath();
+            ctxOverlay.moveTo(0, t + 0.5); ctxOverlay.lineTo(vw, t + 0.5);
+            ctxOverlay.moveTo(0, vh - t - 0.5); ctxOverlay.lineTo(vw, vh - t - 0.5);
+            ctxOverlay.moveTo(t + 0.5, t); ctxOverlay.lineTo(t + 0.5, vh - t);
+            ctxOverlay.moveTo(vw - t - 0.5, t); ctxOverlay.lineTo(vw - t - 0.5, vh - t);
+            ctxOverlay.stroke();
+
+            // Плашка с полным размером карты — в левом верхнем углу
+            ctxOverlay.font = 'bold 11px sans-serif';
+            const sizeTxt = `${kmText(worldKm)} × ${kmText(worldKm)} км`;
+            const chipW = Math.ceil(ctxOverlay.measureText(sizeTxt).width) + 16;
+            const chipH = t + 8;
+            ctxOverlay.fillStyle = 'rgba(10, 12, 14, 0.95)';
+            ctxOverlay.fillRect(0, 0, chipW, chipH);
+            ctxOverlay.strokeStyle = 'rgba(255, 255, 255, 0.22)';
+            ctxOverlay.strokeRect(0.5, 0.5, chipW - 1, chipH - 1);
+            ctxOverlay.fillStyle = '#ffd700';
+            ctxOverlay.textAlign = 'left';
+            ctxOverlay.textBaseline = 'middle';
+            ctxOverlay.fillText(sizeTxt, 8, chipH / 2);
+
+            ctxOverlay.font = '10px ui-monospace, Consolas, monospace';
+            ctxOverlay.fillStyle = '#cfcfcf';
+            ctxOverlay.strokeStyle = 'rgba(255, 255, 255, 0.5)';
+
+            const total = Math.floor(worldKm / step + 1e-9);
+            for (let i = 0; i <= total; i++) {
+                const km = i * step;
+                const x = sx(km / kmPerPx);
+                const y = sy(km / kmPerPx);
+
+                if (x >= t && x <= vw - t) {
+                    ctxOverlay.beginPath();
+                    ctxOverlay.moveTo(x, 0); ctxOverlay.lineTo(x, 5);
+                    ctxOverlay.moveTo(x, vh); ctxOverlay.lineTo(x, vh - 5);
+                    ctxOverlay.stroke();
+                    // Углы заняты плашкой и вертикальными подписями
+                    if (x > chipW + 10 && x < vw - t - 12) {
+                        ctxOverlay.textAlign = 'center';
+                        ctxOverlay.textBaseline = 'middle';
+                        ctxOverlay.fillText(kmText(km), x, t / 2);
+                        ctxOverlay.fillText(kmText(km), x, vh - t / 2);
+                    }
+                }
+                if (y >= t && y <= vh - t && y > chipH + 10) {
+                    ctxOverlay.beginPath();
+                    ctxOverlay.moveTo(0, y); ctxOverlay.lineTo(5, y);
+                    ctxOverlay.moveTo(vw, y); ctxOverlay.lineTo(vw - 5, y);
+                    ctxOverlay.stroke();
+                    ctxOverlay.save();
+                    ctxOverlay.textAlign = 'center';
+                    ctxOverlay.textBaseline = 'middle';
+                    ctxOverlay.translate(t / 2, y);
+                    ctxOverlay.rotate(-Math.PI / 2);
+                    ctxOverlay.fillText(kmText(km), 0, 0);
+                    ctxOverlay.restore();
+                    ctxOverlay.save();
+                    ctxOverlay.translate(vw - t / 2, y);
+                    ctxOverlay.rotate(-Math.PI / 2);
+                    ctxOverlay.fillText(kmText(km), 0, 0);
+                    ctxOverlay.restore();
+                }
+            }
+        }
 
         // === ОТРИСОВКА ===
         // Всё наложение рисуется в экранных координатах: при зуме 10× подписи,
@@ -2187,10 +2879,23 @@
                     if (!onScreen(obj.x, obj.y, 120)) continue;
                     drawSignOnCanvas(ctxOverlay, sx(obj.x), sy(obj.y), obj);
                 } else if (obj.type === 'ruin') {
-                    if (!onScreen(obj.x, obj.y)) continue;
-                    ctxOverlay.fillStyle = '#aaaaaa';
-                    ctxOverlay.fillRect(sx(obj.x) - 4, sy(obj.y) - 4, 8, 8);
+                    const rad = ruinRadiusPx(obj) * zoom;
+                    if (!onScreen(obj.x, obj.y, rad + 40)) continue;
+                    drawRuin(ctxOverlay, obj, sx(obj.x), sy(obj.y), zoom);
                 }
+            }
+
+            // 3b. Выбранный в «Правке» объект — пунктирная рамка выбора
+            if (currentTool === 'move' && selectedObject && selectedObject.type !== 'road') {
+                const o = selectedObject;
+                const radPx = (o.type === 'ruin' ? Math.max(6, ruinRadiusPx(o)) : 9) * zoom + 4;
+                ctxOverlay.beginPath();
+                ctxOverlay.setLineDash([4, 3]);
+                ctxOverlay.arc(sx(o.x), sy(o.y), radPx, 0, Math.PI * 2);
+                ctxOverlay.strokeStyle = 'rgba(120, 200, 255, 0.95)';
+                ctxOverlay.lineWidth = 1.5;
+                ctxOverlay.stroke();
+                ctxOverlay.setLineDash([]);
             }
 
             // 4. Старт игрока
@@ -2315,6 +3020,9 @@
                     ctxOverlay.stroke();
                 }
             }
+
+            // 6. Шкала в километрах по периметру холста — поверх всего
+            drawKilometerRulers(vw, vh, sx, sy);
         }
 
         // === ПОДЛОЖКА (ОБРАЗЕЦ) ===
@@ -2693,6 +3401,7 @@
                 currentRoadPoints = [];
                 updateAditUI();
                 updateSignUI();
+                updateRuinUI();
                 drawOverlay();
                 setStatus(`✅ Загружено ${mapObjects.length} объектов, ${forestCount()} ячеек леса`);
                 updateSettingsInfo();
@@ -2908,6 +3617,7 @@ window.FOREST_DATA = {
             updateStartUI();
             updateAditUI();
             updateSignUI();
+            updateRuinUI();
             drawOverlay();
             setStatus("Карта очищена");
         }
@@ -2915,6 +3625,7 @@ window.FOREST_DATA = {
         // === СТАРТ ===
         window.addEventListener('DOMContentLoaded', () => {
             setTimeout(() => {
+                sizeOverlayCanvas();
                 centerView();
                 // Координаты углов карты Бештау по умолчанию
                 setGeoInputs(GEO_PRESET);
