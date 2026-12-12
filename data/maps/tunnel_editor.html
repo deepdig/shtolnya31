@@ -2108,7 +2108,7 @@
       return;
     }
     var opts = {
-      id: 'shtolnya-dungeon',
+      id: 'shtolnya-dungeon-files', // тот же id, что у открытия: старт в папке загрузки
       suggestedName: name,
       types: [{ description: 'JavaScript-файл', accept: { 'text/javascript': ['.js'] } }]
     };
@@ -2151,7 +2151,7 @@
     if (!window.showOpenFilePicker) { document.getElementById('fileInput').click(); return; }
 
     var opts = {
-      id: 'shtolnya-dungeon-open',
+      id: 'shtolnya-dungeon-files',
       types: [{
         description: 'Карта (dungeon.js / dungeon.json)',
         accept: { 'text/javascript': ['.js'], 'application/json': ['.json'], 'text/plain': ['.txt'] }
@@ -2253,7 +2253,9 @@
     var reader = new FileReader();
     reader.onload = function () {
       try {
+        currentFileHandle = null; idbSet('file', null); // загружен без ручки: не писать в старый файл
         applyLoadedText(reader.result, f.name);
+        updateFileLabel(f.name + ' — при сохранении укажите папку');
       } catch (err) {
         setStatus('Ошибка: ' + err.message, true);
       }

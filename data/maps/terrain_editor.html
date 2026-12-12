@@ -223,7 +223,7 @@
             </div>
 
             <div id="adit-panel">
-                <div class="hint">Название ставится на табличку у входа<br>и отображается в игре.<br>Ссылка — файл, который откроется при входе.</div>
+                <div class="hint">Название ставится на табличку у входа<br>и отображается в игре.<br>Ссылка — файл, который откроется при входе.<br>Угол (°) — куда смотрит вход; пусто = случайный.</div>
                 <label>Название новой: <input type="text" id="adit-label" value="Штольня 31"></label>
                 <label>Ссылка новой: <input type="text" id="adit-url" value="data/shtolnya31.html" list="adit-url-list" placeholder="data/shtolnya31.html"></label>
                 <datalist id="adit-url-list">
@@ -232,6 +232,7 @@
                     <option value="data/shtolnya31.html"></option>
                     <option value="data/shtolnya41.html"></option>
                 </datalist>
+                <label>Угол новой (°): <input type="number" id="adit-angle-new" min="-360" max="360" step="1" placeholder="случайный"></label>
                 <div id="adit-list"></div>
             </div>
 
@@ -332,11 +333,21 @@
 
             <details class="insp-group" id="group-load">
                 <summary>Загрузить (для правки)</summary>
-                <label class="load-label png" for="file-heightmap-png">🖼️ Загрузить heightmap.png</label>
+                <div class="tool-group" style="margin-bottom:8px;">
+                    <button onclick="openNeighbor('png')">🖼️ heightmap.png</button>
+                    <button onclick="openNeighbor('heightmap')">📂 heightmap_data.js</button>
+                    <button onclick="openNeighbor('objects')" style="grid-column: 1 / -1;">📂 map_objects.js / forest_data.js</button>
+                </div>
+                <div style="display:flex; gap:6px; align-items:center; margin-bottom:8px;">
+                    <button onclick="pickFolder()" style="flex:0 0 auto;">📁 Папка…</button>
+                    <span class="file-label" style="font-size:11px; color:#888; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">папка не выбрана</span>
+                </div>
+                <div class="mini-note" style="margin-bottom:8px;">Читают соседний файл из папки редактора (data/maps) без диалога.<br>Если файла нет рядом — откроется выбор файла.</div>
+                <label class="load-label png" for="file-heightmap-png">🖼️ Выбрать heightmap.png</label>
                 <input type="file" id="file-heightmap-png" accept="image/png,image/jpeg">
-                <label class="load-label" for="file-heightmap-js">📂 Загрузить heightmap_data.js</label>
+                <label class="load-label" for="file-heightmap-js">📂 Выбрать heightmap_data.js</label>
                 <input type="file" id="file-heightmap-js" accept=".js">
-                <label class="load-label" for="file-objects-js">📂 Загрузить map_objects.js / forest_data.js</label>
+                <label class="load-label" for="file-objects-js">📂 Выбрать map_objects.js / forest_data.js</label>
                 <input type="file" id="file-objects-js" accept=".js">
                 <label style="font-size:12px; margin-top:6px;">Подгонка неквадратного источника
                     <select id="fit-mode">
@@ -348,6 +359,11 @@
 
             <details class="insp-group" id="group-export">
                 <summary>Экспорт</summary>
+                <div style="display:flex; gap:6px; align-items:center; margin-bottom:8px;">
+                    <button onclick="pickFolder()" style="flex:0 0 auto;">📁 Папка…</button>
+                    <span id="fileLabel" class="file-label" style="font-size:11px; color:#888; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">папка не выбрана</span>
+                </div>
+                <div class="mini-note" style="margin-bottom:8px;">Пишет в ту же папку, откуда загружен файл. Перед записью спросит подтверждение. Если папка неизвестна — первый раз спросит путь, потом запомнит.</div>
                 <div class="tool-group">
                     <button onclick="exportHeightmapJS()" style="background:#2d5016; border-color:#4a7a24;">💾 Рельеф</button>
                     <button onclick="exportObjectsJS()" style="background:#2d5016; border-color:#4a7a24;">💾 Объекты</button>
@@ -972,6 +988,14 @@
             return (el.value || '').trim() || DEFAULT_ADIT_URL;
         }
 
+        // Угол новой штольни в радианах. null = поле пусто, поставить случайный.
+        function getNewAditAngle() {
+            const el = document.getElementById('adit-angle-new');
+            const v = parseFloat(el && el.value);
+            if (!isFinite(v)) return null;
+            return Math.max(-360, Math.min(360, v)) * Math.PI / 180;
+        }
+
         function getAdits() {
             return mapObjects.filter(obj => obj.type === 'adit');
         }
@@ -1066,10 +1090,47 @@
                     else delete adit.url;
                 });
 
+                // Угол расположения штольни (°) — как у руин (angle), но в aditAngle
+                const angleRow = document.createElement('div');
+                angleRow.className = 'adit-geo-row';
+                const angleLabel = document.createElement('span');
+                angleLabel.textContent = 'Угол';
+                angleLabel.style.width = '34px';
+                angleLabel.title = 'Куда смотрит вход штольни, градусы';
+                const angleInput = document.createElement('input');
+                angleInput.type = 'number';
+                angleInput.min = -360;
+                angleInput.max = 360;
+                angleInput.step = 1;
+                angleInput.value = Math.round((adit.aditAngle || 0) * 180 / Math.PI);
+                angleInput.title = 'Куда смотрит вход штольни, градусы';
+                angleInput.addEventListener('change', () => {
+                    const v = parseFloat(angleInput.value);
+                    if (!isFinite(v)) { updateAditUI(); return; }
+                    adit.aditAngle = Math.max(-360, Math.min(360, v)) * Math.PI / 180;
+                    gestureChanged = true;
+                    updateObjectPanel();
+                    drawOverlay();
+                });
+                const angleBtn = document.createElement('button');
+                angleBtn.textContent = '🔄';
+                angleBtn.title = 'Случайный поворот';
+                angleBtn.addEventListener('click', () => {
+                    adit.aditAngle = Math.random() * Math.PI * 2;
+                    gestureChanged = true;
+                    updateAditUI();
+                    updateObjectPanel();
+                    drawOverlay();
+                });
+                angleRow.appendChild(angleLabel);
+                angleRow.appendChild(angleInput);
+                angleRow.appendChild(angleBtn);
+
                 row.appendChild(title);
                 row.appendChild(geoRow);
                 row.appendChild(input);
                 row.appendChild(urlInput);
+                row.appendChild(angleRow);
                 list.appendChild(row);
             });
         }
@@ -1741,6 +1802,11 @@
             } else if (obj.type === 'adit') {
                 objTextField(grid, 'obj-label', 'Название', obj.label || '', v => { obj.label = v; updateAditUI(); });
                 objTextField(grid, 'obj-url', 'Ссылка', obj.url || '', v => { obj.url = v; updateAditUI(); });
+                // Угол штольни — в aditAngle (у руин — в angle)
+                const angleInp = objNumField(grid, 'obj-adit-angle', 'Угол (°)', (obj.aditAngle || 0) * 180 / Math.PI, -360, 360, 1, v => {
+                    obj.aditAngle = v * Math.PI / 180;
+                });
+                angleInp.addEventListener('change', () => { updateAditUI(); });
             } else if (obj.type === 'sign') {
                 objTextField(grid, 'obj-label', 'Надпись', obj.label || '', v => { obj.label = v; updateSignUI(); });
             }
@@ -2192,7 +2258,9 @@
                 return;
             }
             const angle = type === 'ruin' ? Math.random() * Math.PI * 2 : 0;
-            const aditAngle = type === 'adit' ? Math.random() * Math.PI * 2 : 0;
+            const aditAngle = type === 'adit'
+                ? (getNewAditAngle() ?? Math.random() * Math.PI * 2)
+                : 0;
             const obj = { type, x, y, angle, aditAngle };
             if (type === 'sign') delete obj.aditAngle;
             if (type === 'ruin') {
@@ -3306,9 +3374,7 @@
             setStatus(`✅ ${srcW}×${srcH} → ${SIZE}×${SIZE}`);
         }
 
-        document.getElementById('file-heightmap-png').addEventListener('change', (e) => {
-            const file = e.target.files[0];
-            if (!file) return;
+        function loadHeightmapImage(file) {
             const reader = new FileReader();
             reader.onload = (evt) => {
                 const img = new Image();
@@ -3317,27 +3383,50 @@
                 img.src = evt.target.result;
             };
             reader.readAsDataURL(file);
+        }
+
+        function loadHeightmapJS(file) {
+            readJSFile(file, (sandbox) => applyHeightmapSandbox(sandbox));
+        }
+
+        function applyHeightmapSandbox(sandbox) {
+            if (!sandbox.HEIGHTMAP_SRC) { setStatus("❌ Нет HEIGHTMAP_SRC", true); return; }
+            if (sandbox.HEIGHTMAP_SETTINGS) applyWorldSettings(sandbox.HEIGHTMAP_SETTINGS);
+            const img = new Image();
+            img.onload = () => applyHeightmapImage(img);
+            img.onerror = () => setStatus("❌ Не удалось декодировать PNG", true);
+            img.src = sandbox.HEIGHTMAP_SRC;
+        }
+
+        document.getElementById('file-heightmap-png').addEventListener('change', (e) => {
+            const file = e.target.files[0];
+            if (!file) return;
+            markLoadedWithoutHandle(file.name);
+            loadHeightmapImage(file);
             e.target.value = '';
         });
 
         document.getElementById('file-heightmap-js').addEventListener('change', (e) => {
             const file = e.target.files[0];
             if (!file) return;
-            readJSFile(file, (sandbox) => {
-                if (!sandbox.HEIGHTMAP_SRC) { setStatus("❌ Нет HEIGHTMAP_SRC", true); return; }
-                if (sandbox.HEIGHTMAP_SETTINGS) applyWorldSettings(sandbox.HEIGHTMAP_SETTINGS);
-                const img = new Image();
-                img.onload = () => applyHeightmapImage(img);
-                img.onerror = () => setStatus("❌ Не удалось декодировать PNG", true);
-                img.src = sandbox.HEIGHTMAP_SRC;
-            });
+            markLoadedWithoutHandle(file.name);
+            loadHeightmapJS(file);
             e.target.value = '';
         });
 
         document.getElementById('file-objects-js').addEventListener('change', (e) => {
             const file = e.target.files[0];
             if (!file) return;
-            readJSFile(file, (sandbox) => {
+            markLoadedWithoutHandle(file.name);
+            loadObjectsJS(file);
+            e.target.value = '';
+        });
+
+        function loadObjectsJS(file) {
+            readJSFile(file, (sandbox) => applyObjectsSandbox(sandbox));
+        }
+
+        function applyObjectsSandbox(sandbox) {
                 if (!sandbox.MAP_OBJECTS && !sandbox.FOREST_DATA) {
                     setStatus("❌ Нет MAP_OBJECTS / FOREST_DATA", true); return;
                 }
@@ -3405,9 +3494,293 @@
                 drawOverlay();
                 setStatus(`✅ Загружено ${mapObjects.length} объектов, ${forestCount()} ячеек леса`);
                 updateSettingsInfo();
+        }
+
+        // === ФАЙЛЫ РЯДОМ С РЕДАКТОРОМ (File System Access) ===
+        // Браузер не сообщает странице её путь на диске, поэтому папку запоминаем:
+        // handle папки и файлов кладём в IndexedDB. «Сохранить» пишет без диалога,
+        // а диалоги «Открыть/Сохранить как» стартуют в этой папке (startIn).
+        const FSA = !!(window.showSaveFilePicker && window.showOpenFilePicker);
+        const IDB_NAME = 'shtolnya_terrain_editor';
+        let dirHandle = null;
+        let fileHandles = {};
+        let lastFileHandle = null;
+        let loadedWithoutHandle = {}; // загружены без ручки файла: соседний файл или <input>
+
+        function idbOpen() {
+            return new Promise((resolve, reject) => {
+                if (!window.indexedDB) { reject(new Error('IndexedDB недоступен')); return; }
+                const r = indexedDB.open(IDB_NAME, 1);
+                r.onupgradeneeded = () => {
+                    const db = r.result;
+                    if (!db.objectStoreNames.contains('handles')) db.createObjectStore('handles');
+                };
+                r.onsuccess = () => resolve(r.result);
+                r.onerror = () => reject(r.error || new Error('IndexedDB error'));
             });
-            e.target.value = '';
-        });
+        }
+
+        function idbGet(key) {
+            return idbOpen().then(db => new Promise(resolve => {
+                try {
+                    const req = db.transaction('handles', 'readonly').objectStore('handles').get(key);
+                    req.onsuccess = () => resolve(req.result || null);
+                    req.onerror = () => resolve(null);
+                } catch (e) { resolve(null); }
+            })).catch(() => null);
+        }
+
+        function idbSet(key, value) {
+            return idbOpen().then(db => new Promise(resolve => {
+                try {
+                    const tx = db.transaction('handles', 'readwrite');
+                    tx.objectStore('handles').put(value, key);
+                    tx.oncomplete = () => resolve(true);
+                    tx.onerror = () => resolve(false);
+                } catch (e) { resolve(false); }
+            })).catch(() => false);
+        }
+
+        function ensurePermission(handle, mode) {
+            const m = { mode: mode || 'readwrite' };
+            if (!handle || !handle.queryPermission) return Promise.resolve(false);
+            return handle.queryPermission(m).then(state => {
+                if (state === 'granted') return true;
+                // requestPermission допустим только из обработчика действия пользователя
+                if (state === 'prompt' && handle.requestPermission) {
+                    return handle.requestPermission(m).then(s => s === 'granted');
+                }
+                return false;
+            }).catch(() => false);
+        }
+
+        function updateFileLabel() {
+            let text = dirHandle ? dirHandle.name + '/'
+                : (lastFileHandle ? lastFileHandle.name : 'папка не выбрана');
+            if (Object.keys(loadedWithoutHandle).length) text = 'без ручки папки — первый экспорт спросит папку';
+            document.querySelectorAll('.file-label').forEach(el => {
+                el.textContent = text;
+                el.title = text;
+            });
+        }
+
+        function writeHandleText(handle, content) {
+            return handle.createWritable().then(w => w.write(content).then(() => w.close()));
+        }
+
+        function rememberHandle(name, handle) {
+            if (name) fileHandles[name] = handle;
+            delete loadedWithoutHandle[name];
+            lastFileHandle = handle;
+            idbSet('files', fileHandles);
+            updateFileLabel();
+        }
+
+        function markLoadedWithoutHandle(name) {
+            if (!name) return;
+            loadedWithoutHandle[name] = true;
+            delete fileHandles[name];
+            updateFileLabel();
+        }
+
+        async function pickFolder() {
+            if (!window.showDirectoryPicker) {
+                setStatus('Браузер не поддерживает выбор папки', true);
+                return;
+            }
+            try {
+                const dir = await window.showDirectoryPicker({ id: 'shtolnya-terrain-maps', mode: 'readwrite' });
+                dirHandle = dir;
+                await idbSet('dir', dir);
+                updateFileLabel();
+                setStatus('📁 Папка: ' + dir.name);
+            } catch (err) {
+                if (err && err.name === 'AbortError') { setStatus('Выбор папки отменён'); return; }
+                console.warn('showDirectoryPicker failed:', err);
+                setStatus('Не удалось выбрать папку: ' + err.message, true);
+            }
+        }
+
+        // Пишет файл в папку редактора. Если handle ещё нет — один диалог пути.
+        // Без File System Access — обычное скачивание, как раньше.
+        async function saveOutput(name, content, mimeType, okText) {
+            const ok = okText || `✅ ${name} сохранён`;
+            if (!confirm(`Сохранить файл «${name}»?`)) { setStatus('Сохранение отменено'); return; }
+            if (!FSA) {
+                downloadFile(content, name, mimeType);
+                setStatus(ok);
+                return;
+            }
+            try {
+                const known = fileHandles[name];
+                if (known && await ensurePermission(known, 'readwrite')) {
+                    await writeHandleText(known, content);
+                    rememberHandle(name, known);
+                    setStatus(`${ok} → ${known.name}`);
+                    return;
+                }
+                if (dirHandle && !loadedWithoutHandle[name] && await ensurePermission(dirHandle, 'readwrite')) {
+                    const fh = await dirHandle.getFileHandle(name, { create: true });
+                    await writeHandleText(fh, content);
+                    rememberHandle(name, fh);
+                    setStatus(`${ok} → ${dirHandle.name}/${name}`);
+                    return;
+                }
+            } catch (err) {
+                console.warn('Запись без диалога не удалась, открываю диалог:', err);
+            }
+            const opts = {
+                id: 'shtolnya-terrain-open', // тот же id, что у открытия: старт в папке загрузки
+                suggestedName: name,
+                types: [{ description: 'Файл данных', accept: { 'text/javascript': ['.js'] } }]
+            };
+            const startIn = loadedWithoutHandle[name] ? null : (dirHandle || lastFileHandle);
+            if (startIn) opts.startIn = startIn;
+            try {
+                const fh = await window.showSaveFilePicker(opts);
+                await writeHandleText(fh, content);
+                rememberHandle(name, fh);
+                setStatus(`${ok} → ${fh.name}`);
+            } catch (err) {
+                if (err && err.name === 'AbortError') { setStatus('Сохранение отменено'); return; }
+                console.warn('showSaveFilePicker failed, fallback to download:', err);
+                downloadFile(content, name, mimeType);
+                setStatus(ok);
+            }
+        }
+
+        // Открывает файл в папке редактора; без File System Access — старый input.
+        async function openFromDisk(kind) {
+            const fallback = { png: 'file-heightmap-png', heightmap: 'file-heightmap-js', objects: 'file-objects-js' }[kind];
+            if (!window.showOpenFilePicker) { document.getElementById(fallback).click(); return; }
+            const types = kind === 'png'
+                ? [{ description: 'Изображение', accept: { 'image/png': ['.png'], 'image/jpeg': ['.jpg', '.jpeg'] } }]
+                : [{ description: 'Данные редактора', accept: { 'text/javascript': ['.js'] } }];
+            const opts = { id: 'shtolnya-terrain-open', types, multiple: false };
+            const startIn = dirHandle || lastFileHandle;
+            if (startIn) opts.startIn = startIn;
+            try {
+                const handles = await window.showOpenFilePicker(opts);
+                const fh = handles && handles[0];
+                if (!fh) return;
+                const file = await fh.getFile();
+                rememberHandle(fh.name, fh);
+                if (kind === 'png') loadHeightmapImage(file);
+                else if (kind === 'heightmap') loadHeightmapJS(file);
+                else loadObjectsJS(file);
+            } catch (err) {
+                if (err && err.name === 'AbortError') { setStatus('Загрузка отменена'); return; }
+                console.warn('showOpenFilePicker failed, fallback to input:', err);
+                document.getElementById(fallback).click();
+            }
+        }
+
+        // Открытие без диалога: сначала выбранная папка (dirHandle), затем
+        // соседний файл рядом с самим редактором. Браузер не сообщает странице
+        // путь на диске, но относительные ./имя работают и по file://, и по http://
+        // (script/img из той же папки не блокируются CORS). Диалог — только запас.
+        function siblingScript(name) {
+            return new Promise(resolve => {
+                const s = document.createElement('script');
+                const bust = location.protocol.startsWith('http') ? '?v=' + Date.now() : '';
+                s.onload = () => { s.remove(); resolve(true); };
+                s.onerror = () => { s.remove(); resolve(false); };
+                s.src = './' + name + bust;
+                document.head.appendChild(s);
+            });
+        }
+
+        function siblingImage(name) {
+            return new Promise(resolve => {
+                const img = new Image();
+                const bust = location.protocol.startsWith('http') ? '?v=' + Date.now() : '';
+                img.onload = () => resolve(img);
+                img.onerror = () => resolve(null);
+                img.src = './' + name + bust;
+            });
+        }
+
+        async function readSiblingFromDir(name) {
+            if (!dirHandle) return null;
+            try {
+                if (!await ensurePermission(dirHandle, 'read')) return null;
+                const fh = await dirHandle.getFileHandle(name);
+                rememberHandle(name, fh);
+                return await fh.getFile();
+            } catch (err) {
+                console.warn('Файл из выбранной папки не прочитан:', name, err);
+                return null;
+            }
+        }
+
+        async function openNeighbor(kind) {
+            if (kind === 'heightmap') {
+                const file = await readSiblingFromDir('heightmap_data.js');
+                if (file) { loadHeightmapJS(file); return; }
+                if (await siblingScript('heightmap_data.js') && window.HEIGHTMAP_SRC) {
+                    const sandbox = { HEIGHTMAP_SRC: window.HEIGHTMAP_SRC, HEIGHTMAP_SETTINGS: window.HEIGHTMAP_SETTINGS };
+                    delete window.HEIGHTMAP_SRC;
+                    delete window.HEIGHTMAP_SETTINGS;
+                    markLoadedWithoutHandle('heightmap_data.js');
+                    applyHeightmapSandbox(sandbox);
+                    return;
+                }
+                setStatus('heightmap_data.js не найден рядом с редактором — выберите файл');
+                openFromDisk('heightmap');
+                return;
+            }
+            if (kind === 'png') {
+                const file = await readSiblingFromDir('heightmap.png');
+                if (file) { loadHeightmapImage(file); return; }
+                const img = await siblingImage('heightmap.png');
+                if (img) { markLoadedWithoutHandle('heightmap.png'); applyHeightmapImage(img); return; }
+                setStatus('heightmap.png не найден рядом с редактором — выберите файл');
+                openFromDisk('png');
+                return;
+            }
+            let done = false;
+            const fileObj = await readSiblingFromDir('map_objects.js');
+            if (fileObj) { loadObjectsJS(fileObj); done = true; }
+            const fileForest = await readSiblingFromDir('forest_data.js');
+            if (fileForest) { loadObjectsJS(fileForest); done = true; }
+            if (!done) {
+                if (await siblingScript('map_objects.js') && window.MAP_OBJECTS) {
+                    const sandbox = { MAP_OBJECTS: window.MAP_OBJECTS };
+                    delete window.MAP_OBJECTS;
+                    markLoadedWithoutHandle('map_objects.js');
+                    applyObjectsSandbox(sandbox);
+                    done = true;
+                }
+                if (await siblingScript('forest_data.js') && window.FOREST_DATA) {
+                    const sandbox = { FOREST_DATA: window.FOREST_DATA };
+                    delete window.FOREST_DATA;
+                    markLoadedWithoutHandle('forest_data.js');
+                    applyObjectsSandbox(sandbox);
+                    done = true;
+                }
+            }
+            if (!done) {
+                setStatus('map_objects.js / forest_data.js не найдены рядом с редактором — выберите файл');
+                openFromDisk('objects');
+            }
+        }
+
+        async function restoreSavedSession() {
+            if (!FSA) { updateFileLabel(); return; }
+            try {
+                const dir = await idbGet('dir');
+                if (dir) dirHandle = dir;
+                const files = await idbGet('files');
+                if (files && typeof files === 'object') {
+                    fileHandles = files;
+                    const names = Object.keys(files);
+                    if (names.length) lastFileHandle = files[names[names.length - 1]];
+                }
+                updateFileLabel();
+            } catch (err) {
+                console.warn('Не удалось восстановить прошлую папку:', err);
+            }
+        }
 
         // === ЭКСПОРТ ===
         function exportHeightmapJS() {
@@ -3450,8 +3823,8 @@ window.HEIGHTMAP_SRC = "${dataUrl}";
 
 window.HEIGHTMAP_SETTINGS = ${JSON.stringify(settings, null, 4)};
 `;
-            downloadFile(content, 'heightmap_data.js', 'application/javascript');
-            setStatus(`✅ heightmap_data.js сохранён (${use16 ? '16' : '8'} бит)`);
+            saveOutput('heightmap_data.js', content, 'application/javascript',
+                `✅ heightmap_data.js сохранён (${use16 ? '16' : '8'} бит)`);
         }
 
         // Остаток детализации: источник минус сетка 512, знаковая 8-битная дельта.
@@ -3509,8 +3882,8 @@ window.HEIGHTMAP_DETAIL_SETTINGS = {
     "sourceSize": [${heightSource.srcW}, ${heightSource.srcH}]
 };
 `;
-            downloadFile(content, 'heightmap_detail.js', 'application/javascript');
-            setStatus(`✅ Детализация ${n}×${n}: RMS ${rms.toFixed(1)} м, отсечено ${(clipped / (n * n) * 100).toFixed(1)}%`);
+            saveOutput('heightmap_detail.js', content, 'application/javascript',
+                `✅ Детализация ${n}×${n}: RMS ${rms.toFixed(1)} м, отсечено ${(clipped / (n * n) * 100).toFixed(1)}%`);
         }
 
         // Растягивает занатые яркости на весь диапазон 0..255 и пропорционально
@@ -3569,8 +3942,8 @@ window.HEIGHTMAP_DETAIL_SETTINGS = {
 `// Автоматически сгенерировано редактором карт.
 window.MAP_OBJECTS = ${JSON.stringify(data, null, 2)};
 `;
-            downloadFile(content, 'map_objects.js', 'application/javascript');
-            setStatus(`✅ ${mapObjects.length} объектов (лес — отдельный файл)${playerStart ? ' + старт' : ''}`);
+            saveOutput('map_objects.js', content, 'application/javascript',
+                `✅ ${mapObjects.length} объектов (лес — отдельный файл)${playerStart ? ' + старт' : ''}`);
         }
 
         function exportForestJS() {
@@ -3587,8 +3960,8 @@ window.FOREST_DATA = {
   "cells": "${packForestMask()}"
 };
 `;
-            downloadFile(content, 'forest_data.js', 'application/javascript');
-            setStatus(`✅ forest_data.js сохранён (${forestCount()} ячеек)`);
+            saveOutput('forest_data.js', content, 'application/javascript',
+                `✅ forest_data.js сохранён (${forestCount()} ячеек)`);
         }
 
         function downloadFile(content, filename, mimeType) {
@@ -3632,6 +4005,7 @@ window.FOREST_DATA = {
                 applyGeoToWorldSize(true);
                 updateSettingsInfo();
                 drawOverlay();
+                restoreSavedSession();
             }, 50);
         });
     </script>

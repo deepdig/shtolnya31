@@ -1416,8 +1416,13 @@ function getDownhillAngle(x, z, fallbackAngle = 0) {
 }
 
 function createAdit(x, y, z, editorAngle, label = 'ШТОЛЬНЯ', url = MINE_PAGE_URL) {
-    // Вычисляем угол так, чтобы вход смотрел вниз по склону (от горы)
-    const slopeAngle = getDownhillAngle(x, z, editorAngle);
+    // Угол из редактора — основной, как у руин (obj.angle).
+    // Старое правило «вниз по склону» — только запасной вариант,
+    // когда у штольни угол не задан (undefined/null).
+    const aditDirAngle = (editorAngle === undefined || editorAngle === null || !isFinite(editorAngle))
+        ? getDownhillAngle(x, z, 0)
+        : editorAngle;
+    const slopeAngle = aditDirAngle;
 
     const group = new THREE.Group();
     group.position.set(x, y, z);
@@ -1466,7 +1471,7 @@ function createAdit(x, y, z, editorAngle, label = 'ШТОЛЬНЯ', url = MINE_P
     hitbox.rotation.copy(radSign.rotation);
     hitbox.position.z -= 0.02;
     hitbox.userData.url = url;
-    hitbox.userData.aditInfo = { isMain: true, label, x, y, z, angle: editorAngle, url };
+    hitbox.userData.aditInfo = { isMain: true, label, x, y, z, angle: aditDirAngle, url };
     group.add(hitbox);
 
     aditHitboxes.push(hitbox);
@@ -1481,8 +1486,8 @@ function createAdit(x, y, z, editorAngle, label = 'ШТОЛЬНЯ', url = MINE_P
     }
 
     radZones.push({
-        x: x + Math.cos(editorAngle) * 5,
-        z: z + Math.sin(editorAngle) * 5,
+        x: x + Math.cos(aditDirAngle) * 5,
+        z: z + Math.sin(aditDirAngle) * 5,
         radius: 40
     });
 
@@ -2683,7 +2688,7 @@ function loadMapObjects() {
 
         if (obj.type === 'adit') {
             const wy = getActualTerrainHeight(wx, wz);
-            createAdit(wx, wy, wz, obj.aditAngle || 0, obj.label || 'ШТОЛЬНЯ', obj.url || MINE_PAGE_URL);
+            createAdit(wx, wy, wz, obj.aditAngle, obj.label || 'ШТОЛЬНЯ', obj.url || MINE_PAGE_URL);
             allAditPoints.push({ x: wx, z: wz });
         }
         else if (obj.type === 'sign') {

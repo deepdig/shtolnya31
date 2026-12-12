@@ -2877,230 +2877,6 @@ window.MAP_OBJECTS = {
       "lng": 43.032930311746895
     },
     {
-      "type": "ruin",
-      "x": 279,
-      "y": 200,
-      "angle": 6.126951411742246,
-      "aditAngle": 0
-    },
-    {
-      "type": "ruin",
-      "x": 280,
-      "y": 199,
-      "angle": 4.918268184228,
-      "aditAngle": 0
-    },
-    {
-      "type": "ruin",
-      "x": 281,
-      "y": 198,
-      "angle": 4.711620173184652,
-      "aditAngle": 0
-    },
-    {
-      "type": "ruin",
-      "x": 282,
-      "y": 197,
-      "angle": 0.21877764475965125,
-      "aditAngle": 0
-    },
-    {
-      "type": "ruin",
-      "x": 283,
-      "y": 197,
-      "angle": 4.46985948476686,
-      "aditAngle": 0
-    },
-    {
-      "type": "ruin",
-      "x": 285,
-      "y": 196,
-      "angle": 1.1029477988444187,
-      "aditAngle": 0
-    },
-    {
-      "type": "ruin",
-      "x": 276,
-      "y": 200,
-      "angle": 1.0817308674673356,
-      "aditAngle": 0
-    },
-    {
-      "type": "ruin",
-      "x": 276,
-      "y": 202,
-      "angle": 2.1378804456843894,
-      "aditAngle": 0
-    },
-    {
-      "type": "ruin",
-      "x": 276,
-      "y": 204,
-      "angle": 4.940697094533615,
-      "aditAngle": 0
-    },
-    {
-      "type": "ruin",
-      "x": 276,
-      "y": 205,
-      "angle": 5.895331653181415,
-      "aditAngle": 0
-    },
-    {
-      "type": "ruin",
-      "x": 277,
-      "y": 205,
-      "angle": 4.7714071591075875,
-      "aditAngle": 0
-    },
-    {
-      "type": "ruin",
-      "x": 278,
-      "y": 206,
-      "angle": 4.691405947394042,
-      "aditAngle": 0
-    },
-    {
-      "type": "ruin",
-      "x": 277,
-      "y": 200,
-      "angle": 0.24585277099337385,
-      "aditAngle": 0
-    },
-    {
-      "type": "ruin",
-      "x": 278,
-      "y": 198,
-      "angle": 0.3744217282433869,
-      "aditAngle": 0
-    },
-    {
-      "type": "ruin",
-      "x": 279,
-      "y": 197,
-      "angle": 1.3170039536156672,
-      "aditAngle": 0
-    },
-    {
-      "type": "ruin",
-      "x": 278,
-      "y": 198,
-      "angle": 0.2957232749971651,
-      "aditAngle": 0
-    },
-    {
-      "type": "ruin",
-      "x": 280,
-      "y": 196,
-      "angle": 0.3839005046127444,
-      "aditAngle": 0
-    },
-    {
-      "type": "ruin",
-      "x": 282,
-      "y": 195,
-      "angle": 1.8304437276413008,
-      "aditAngle": 0
-    },
-    {
-      "type": "ruin",
-      "x": 284,
-      "y": 195,
-      "angle": 0.6821379560128961,
-      "aditAngle": 0
-    },
-    {
-      "type": "ruin",
-      "x": 278,
-      "y": 198,
-      "angle": 0.36251420251603833,
-      "aditAngle": 0
-    },
-    {
-      "type": "ruin",
-      "x": 280,
-      "y": 197,
-      "angle": 2.7776012261793515,
-      "aditAngle": 0
-    },
-    {
-      "type": "ruin",
-      "x": 278,
-      "y": 198,
-      "angle": 5.295744588894799,
-      "aditAngle": 0
-    },
-    {
-      "type": "ruin",
-      "x": 280,
-      "y": 197,
-      "angle": 4.044775660129805,
-      "aditAngle": 0
-    },
-    {
-      "type": "ruin",
-      "x": 276,
-      "y": 198,
-      "angle": 3.9251758230078564,
-      "aditAngle": 0
-    },
-    {
-      "type": "ruin",
-      "x": 279,
-      "y": 204,
-      "angle": 5.0193130738936285,
-      "aditAngle": 0
-    },
-    {
-      "type": "ruin",
-      "x": 280,
-      "y": 205,
-      "angle": 1.5955186404456605,
-      "aditAngle": 0
-    },
-    {
-      "type": "ruin",
-      "x": 282,
-      "y": 205,
-      "angle": 0.9381004296568604,
-      "aditAngle": 0
-    },
-    {
-      "type": "ruin",
-      "x": 279,
-      "y": 206,
-      "angle": 0.7557241115161517,
-      "aditAngle": 0
-    },
-    {
-      "type": "ruin",
-      "x": 276,
-      "y": 206,
-      "angle": 5.871086275927182,
-      "aditAngle": 0
-    },
-    {
-      "type": "ruin",
-      "x": 274,
-      "y": 204,
-      "angle": 1.6633637259787528,
-      "aditAngle": 0
-    },
-    {
-      "type": "ruin",
-      "x": 274,
-      "y": 202,
-      "angle": 2.8231067186710197,
-      "aditAngle": 0
-    },
-    {
-      "type": "ruin",
-      "x": 274,
-      "y": 199,
-      "angle": 3.077047403400176,
-      "aditAngle": 0
-    },
-    {
       "type": "sign",
       "x": 361,
       "y": 204,
@@ -3206,21 +2982,9 @@ window.MAP_OBJECTS = {
     },
     {
       "type": "ruin",
-      "x": 9,
-      "y": 294,
-      "angle": 2.103311273256052,
-      "kind": "panel",
-      "w": 20,
-      "d": 3,
-      "height": 15,
-      "seed": 85327,
-      "pieces": 4
-    },
-    {
-      "type": "ruin",
-      "x": 14,
-      "y": 294,
-      "angle": 1.5973506908487491,
+      "x": 281,
+      "y": 198,
+      "angle": 2.8099800957108703,
       "kind": "block",
       "w": 18,
       "d": 9,
@@ -3230,38 +2994,14 @@ window.MAP_OBJECTS = {
     },
     {
       "type": "ruin",
-      "x": 20,
-      "y": 297,
-      "angle": 5.246898130532367,
+      "x": 278,
+      "y": 199,
+      "angle": 1.5707963267948966,
       "kind": "wreck",
       "w": 22,
       "d": 16,
       "height": 9,
       "seed": 942045,
-      "pieces": 4
-    },
-    {
-      "type": "ruin",
-      "x": 27,
-      "y": 290,
-      "angle": 1.7338242446257242,
-      "kind": "arch",
-      "w": 18,
-      "d": 6,
-      "height": 15,
-      "seed": 57736,
-      "pieces": 4
-    },
-    {
-      "type": "ruin",
-      "x": 10,
-      "y": 301,
-      "angle": 6.0846674403567675,
-      "kind": "cube",
-      "w": 9,
-      "d": 9,
-      "height": 9,
-      "seed": 926351,
       "pieces": 4
     }
   ]
