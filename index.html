@@ -85,7 +85,6 @@
     <script src="data/maps/map_objects.js"></script>
     <script src="data/maps/forest_data.js"></script>
     <script src="data/maps/heightmap_data.js"></script>
-    <script src="data/maps/heightmap_detail.js"></script>
 
 <script>
 // ============================================================
@@ -300,22 +299,53 @@ const hemiLight = new THREE.HemisphereLight(0xdbe6ea, 0xc0a484, 1.5);
 scene.add(hemiLight);
 
 const dirLight = new THREE.DirectionalLight(0xfff0d8, 1.275);
-dirLight.position.set(TERRAIN_SIZE_M * 0.3, MAX_HEIGHT_M * 2, TERRAIN_SIZE_M * 0.15);
+// Карта теней следует за игроком и покрывает квадрат 2*SHADOW_HALF_M вокруг него.
+// Раньше одна карта 2048 покрывала всю карту мира (4.4 м на тексель), и в проход
+// теней попадали все объекты. Теперь 600 м / 2048 = 0.29 м на тексель.
+const SHADOW_HALF_M = 300;
+// Цвет солнца: прежнее направление (из (0.3, 2, 0.15)·размер мира к центру)
+const SHADOW_SUN_DIR = new THREE.Vector3(
+    TERRAIN_SIZE_M * 0.3, MAX_HEIGHT_M * 2, TERRAIN_SIZE_M * 0.15
+).normalize();
+// Расстояние от игрока до источника света (камера теней смотрит вдоль луча)
+const SHADOW_LIGHT_DIST_M = MAX_HEIGHT_M * 2.5;
+dirLight.position.copy(SHADOW_SUN_DIR).multiplyScalar(SHADOW_LIGHT_DIST_M);
 dirLight.castShadow = true;
-const shadowRange = TERRAIN_SIZE_M * 0.5;
-dirLight.shadow.camera.left   = -shadowRange;
-dirLight.shadow.camera.right  =  shadowRange;
-dirLight.shadow.camera.top    =  shadowRange;
-dirLight.shadow.camera.bottom = -shadowRange;
+dirLight.shadow.camera.left   = -SHADOW_HALF_M;
+dirLight.shadow.camera.right  =  SHADOW_HALF_M;
+dirLight.shadow.camera.top    =  SHADOW_HALF_M;
+dirLight.shadow.camera.bottom = -SHADOW_HALF_M;
 dirLight.shadow.camera.near   = 1;
-dirLight.shadow.camera.far    = MAX_HEIGHT_M * 4;
+dirLight.shadow.camera.far    = SHADOW_LIGHT_DIST_M + MAX_HEIGHT_M * 2;
 dirLight.shadow.mapSize.width  = 2048;
 dirLight.shadow.mapSize.height = 2048;
-// Область тени 9 км на карту 2048 — это ~4.4 м на тексель: без смещения
-// рельеф затеняет сам себя треугольными полосами (shadow acne).
-dirLight.shadow.bias = -0.0008;
-dirLight.shadow.normalBias = 2.0;
+// Тексель 0.29 м: смещения меньше прежних (они были рассчитаны на 4.4 м/тексель)
+dirLight.shadow.bias = -0.0002;
+dirLight.shadow.normalBias = 0.5;
 scene.add(dirLight);
+// Цель света двигается вместе с областью теней
+scene.add(dirLight.target);
+
+// Оси камеры теней: камера смотрит из солнца в цель, up = (0, 1, 0).
+// Нужны, чтобы привязать цель к сетке текселей — иначе при ходьбе тени «плывут».
+const shadowRight = new THREE.Vector3().crossVectors(new THREE.Vector3(0, 1, 0), SHADOW_SUN_DIR).normalize();
+const shadowUp    = new THREE.Vector3().crossVectors(SHADOW_SUN_DIR, shadowRight).normalize();
+const shadowTargetTmp = new THREE.Vector3();
+
+// Ставит область теней на игрока (вызывается каждый кадр перед отрисовкой)
+function updateShadowCamera() {
+    const texel = (SHADOW_HALF_M * 2) / dirLight.shadow.mapSize.x;
+    shadowTargetTmp.copy(camera.position);
+    // Округляем проекцию камеры на оси камеры теней до шага текселя
+    const cx = Math.round(shadowTargetTmp.dot(shadowRight) / texel) * texel;
+    const cy = Math.round(shadowTargetTmp.dot(shadowUp) / texel) * texel;
+    shadowTargetTmp.addScaledVector(shadowRight, cx - shadowTargetTmp.dot(shadowRight));
+    shadowTargetTmp.addScaledVector(shadowUp, cy - shadowTargetTmp.dot(shadowUp));
+
+    dirLight.target.position.copy(shadowTargetTmp);
+    dirLight.position.copy(shadowTargetTmp).addScaledVector(SHADOW_SUN_DIR, SHADOW_LIGHT_DIST_M);
+    dirLight.target.updateMatrixWorld();
+}
 
 // ============================================================
 // 2. ЛАНДШАФТ ИЗ КАРТЫ ВЫСОТ
@@ -2448,43 +2478,90 @@ const TERRACE_FLAT_R  = 18.0; // Ширина ровной полки под д�
 const TERRACE_BLEND_R = 45.0; // Ширина плавного откоса
 let isTerraceReady = false;
 
+// Пространственная сетка по отрезкам дороги для terraceHeightAt.
+// Размер ячейки равен TERRACE_BLEND_R, поэтому все отрезки в радиусе откоса
+// от точки лежат в 3x3 ячейках вокруг неё. Результат тот же, что и при полном
+// переборе, но проверок в разы меньше.
+let terraceRoadGrid = null;
+let terraceRoadGridCount = -1;
+
+function buildTerraceRoadGrid() {
+    const cell = TERRACE_BLEND_R;
+    const grid = new Map();
+    for (let i = 0; i < allRoadPoints.length - 1; i++) {
+        const p1 = allRoadPoints[i];
+        const p2 = allRoadPoints[i + 1];
+        const segX = p2.x - p1.x;
+        const segZ = p2.z - p1.z;
+        const segLenSq = segX * segX + segZ * segZ;
+        // Пропускаем разрыв, если на карте несколько отдельных дорог (шаг точек ~2.5 м)
+        if (segLenSq > 100 || segLenSq < 1e-6) continue;
+        const minIx = Math.floor(Math.min(p1.x, p2.x) / cell);
+        const maxIx = Math.floor(Math.max(p1.x, p2.x) / cell);
+        const minIz = Math.floor(Math.min(p1.z, p2.z) / cell);
+        const maxIz = Math.floor(Math.max(p1.z, p2.z) / cell);
+        for (let ix = minIx; ix <= maxIx; ix++) {
+            for (let iz = minIz; iz <= maxIz; iz++) {
+                const key = roadCellKey(ix, iz);
+                let bucket = grid.get(key);
+                if (!bucket) { bucket = []; grid.set(key, bucket); }
+                bucket.push(i);
+            }
+        }
+    }
+    terraceRoadGrid = grid;
+    terraceRoadGridCount = allRoadPoints.length;
+}
+
 // Единая функция террасирования: используется и для деформации ландшафта (carveRoadTerraces),
 // и для запросов высоты объектами/игроком — гарантирует, что таблички, деревья
 // и игрок стоят точно на видимой поверхности.
 function terraceHeightAt(wx, wz, rawY) {
     if (!isTerraceReady || allRoadPoints.length < 2) return rawY;
+    if (!terraceRoadGrid || terraceRoadGridCount !== allRoadPoints.length) buildTerraceRoadGrid();
 
     let minDistSq = Infinity;
     let roadY = rawY;
+    let bestSeg = -1;
+
+    const cell = TERRACE_BLEND_R;
+    const qix = Math.floor(wx / cell);
+    const qiz = Math.floor(wz / cell);
 
     // Проходим по отрезкам между соседними точками дороги для плавного уклона без ступенек
-    for (let i = 0; i < allRoadPoints.length - 1; i++) {
-        const p1 = allRoadPoints[i];
-        const p2 = allRoadPoints[i + 1];
+    for (let ox = -1; ox <= 1; ox++) {
+        for (let oz = -1; oz <= 1; oz++) {
+            const bucket = terraceRoadGrid.get(roadCellKey(qix + ox, qiz + oz));
+            if (!bucket) continue;
+            for (let b = 0; b < bucket.length; b++) {
+                const i = bucket[b];
+                const p1 = allRoadPoints[i];
+                const p2 = allRoadPoints[i + 1];
 
-        const segX = p2.x - p1.x;
-        const segZ = p2.z - p1.z;
-        const segLenSq = segX * segX + segZ * segZ;
+                const segX = p2.x - p1.x;
+                const segZ = p2.z - p1.z;
+                const segLenSq = segX * segX + segZ * segZ;
 
-        // Пропускаем разрыв, если на карте несколько отдельных дорог (шаг точек ~2.5 м)
-        if (segLenSq > 100 || segLenSq < 1e-6) continue;
+                // Проекция точки (wx, wz) на отрезок [p1, p2], t от 0 до 1
+                let t = ((wx - p1.x) * segX + (wz - p1.z) * segZ) / segLenSq;
+                if (t < 0) t = 0;
+                else if (t > 1) t = 1;
 
-        // Проекция точки (wx, wz) на отрезок [p1, p2], t от 0 до 1
-        let t = ((wx - p1.x) * segX + (wz - p1.z) * segZ) / segLenSq;
-        if (t < 0) t = 0;
-        else if (t > 1) t = 1;
+                const projX = p1.x + t * segX;
+                const projZ = p1.z + t * segZ;
 
-        const projX = p1.x + t * segX;
-        const projZ = p1.z + t * segZ;
+                const dx = wx - projX;
+                const dz = wz - projZ;
+                const dSq = dx * dx + dz * dz;
 
-        const dx = wx - projX;
-        const dz = wz - projZ;
-        const dSq = dx * dx + dz * dz;
-
-        if (dSq < minDistSq) {
-            minDistSq = dSq;
-            // Плавно вычисляем высоту между началом и концом отрезка
-            roadY = p1.y + t * (p2.y - p1.y);
+                // При равном расстоянии берём отрезок с меньшим номером — как в полном переборе
+                if (dSq < minDistSq || (dSq === minDistSq && i < bestSeg)) {
+                    minDistSq = dSq;
+                    // Плавно вычисляем высоту между началом и концом отрезка
+                    roadY = p1.y + t * (p2.y - p1.y);
+                    bestSeg = i;
+                }
+            }
         }
     }
 
@@ -2638,18 +2715,26 @@ const FOREST_CELL_COLS      = Math.max(1, Math.ceil(TERRAIN_SIZE_M / FOREST_CELL
 const FOREST_CELL_ROWS      = FOREST_CELL_COLS;
 const FOREST_REBUILD_STEP_M = 150; // через сколько метров пути пересобрать видимый набор
 
+// Тень отбрасывают только деревья и кусты в этом радиусе от игрока.
+// Запас к области карты теней (SHADOW_HALF_M) равен шагу пересборки леса:
+// пока набор не пересобран, игрок не уходит дальше FOREST_REBUILD_STEP_M,
+// поэтому у границы области теней всегда есть деревья с тенью.
+const TREE_SHADOW_RADIUS_M = SHADOW_HALF_M + FOREST_REBUILD_STEP_M;
+
 // Радиус прорисовки леса: деревья дальше него не отправляются на GPU.
 // 4000 м подобрано замерами: на всех проверенных точках обзора кадр совпадает
 // с полным лесом пиксель в пиксель, а треугольников в кадре на 20–60 % меньше.
 // Infinity — рисовать весь лес (поведение без оптимизации).
-let forestDrawRadiusM = 4000;
+let forestDrawRadiusM = 1000;
 
 const forestState = {
     built: false,
     appliedRadius: Infinity,
     lastX: NaN, lastZ: NaN,
-    variants: [],        // [{ wood: InstancedMesh, leaves: InstancedMesh }]
-    bushes: null,        // InstancedMesh | null
+    variants: [],        // [{ wood: InstancedMesh, leaves: InstancedMesh }] — ближние, с тенью
+    farVariants: [],     // те же варианты для дальних деревьев, без тени
+    bushes: null,        // InstancedMesh | null — ближние кусты, с тенью
+    farBushes: null,     // InstancedMesh | null — дальние кусты, без тени
     total: 0,
     matrices: null,      // Float32Array total*16 — матрица дерева
     colors: null,        // Float32Array total*3  — цвет листвы
@@ -2755,7 +2840,10 @@ function forestCellOf(x, z) {
     return cz * FOREST_CELL_COLS + cx;
 }
 
-// Перезаписывает инстанс-буферы леса деревьями в радиусе forestDrawRadiusM
+// Перезаписывает инстанс-буферы леса деревьями в радиусе forestDrawRadiusM.
+// Деревья ближе TREE_SHADOW_RADIUS_M идут в набор с тенью (variants), остальные —
+// в набор без тени (farVariants). Каждое дерево попадает ровно в один набор,
+// поэтому лишних вызовов отрисовки нет, а в проход теней идут только ближние.
 function rebuildForestInstances(camX, camZ) {
     const s = forestState;
     if (!s.built) return;
@@ -2763,50 +2851,69 @@ function rebuildForestInstances(camX, camZ) {
     const variantCount = s.variants.length;
     const counts = new Int32Array(variantCount);
     const leafCounts = new Int32Array(variantCount);
+    const farCounts = new Int32Array(variantCount);
+    const farLeafCounts = new Int32Array(variantCount);
     let bushCount = 0;
+    let farBushCount = 0;
 
     const woodArrays = s.variants.map(v => v.wood.instanceMatrix.array);
     const leafArrays = s.variants.map(v => v.leaves.instanceMatrix.array);
     const leafColorArrays = s.variants.map(v => v.leaves.instanceColor.array);
+    const farWoodArrays = s.farVariants.map(v => v.wood.instanceMatrix.array);
+    const farLeafArrays = s.farVariants.map(v => v.leaves.instanceMatrix.array);
+    const farLeafColorArrays = s.farVariants.map(v => v.leaves.instanceColor.array);
     const bushArray = s.bushes ? s.bushes.instanceMatrix.array : null;
+    const farBushArray = s.farBushes ? s.farBushes.instanceMatrix.array : null;
 
-    function copyTree(i) {
+    function copyTree(i, casting) {
         const variant = s.variantOf[i];
         const src = i * 16;
-        const dst = counts[variant] * 16;
+        const countArr = casting ? counts : farCounts;
+        const dst = countArr[variant] * 16;
 
-        const woodArr = woodArrays[variant];
+        const woodArr = casting ? woodArrays[variant] : farWoodArrays[variant];
         for (let j = 0; j < 16; j++) woodArr[dst + j] = s.matrices[src + j];
 
-        counts[variant]++;
+        countArr[variant]++;
 
         // Голые деревья: крона не попадает в буфер листвы — остаются ствол и ветви.
         // У каждого дерева свой фиксированный порог, поэтому слайдер только добавляет
         // голые деревья и никогда не возвращает крону уже оголённому дереву.
         if (s.bareOf[i] >= forestBareFraction) {
-            const leafArr = leafArrays[variant];
-            const leafDst = leafCounts[variant] * 16;
+            const leafArr = casting ? leafArrays[variant] : farLeafArrays[variant];
+            const leafCountArr = casting ? leafCounts : farLeafCounts;
+            const leafDst = leafCountArr[variant] * 16;
             for (let j = 0; j < 16; j++) leafArr[leafDst + j] = s.matrices[src + j];
 
-            const leafCol = leafColorArrays[variant];
+            const leafCol = casting ? leafColorArrays[variant] : farLeafColorArrays[variant];
             const sc = i * 3;
-            const dc = leafCounts[variant] * 3;
+            const dc = leafCountArr[variant] * 3;
             leafCol[dc]     = s.colors[sc];
             leafCol[dc + 1] = s.colors[sc + 1];
             leafCol[dc + 2] = s.colors[sc + 2];
 
-            leafCounts[variant]++;
+            leafCountArr[variant]++;
         }
 
-        if (bushArray && s.bushOf[i]) {
-            const bdst = bushCount * 16;
-            for (let j = 0; j < 16; j++) bushArray[bdst + j] = s.bushMatrices[src + j];
-            bushCount++;
+        if (s.bushOf[i]) {
+            const bushArr = casting ? bushArray : farBushArray;
+            if (bushArr) {
+                const bdst = (casting ? bushCount : farBushCount) * 16;
+                for (let j = 0; j < 16; j++) bushArr[bdst + j] = s.bushMatrices[src + j];
+                if (casting) bushCount++; else farBushCount++;
+            }
         }
     }
 
+    const shadowRadiusSq = TREE_SHADOW_RADIUS_M * TREE_SHADOW_RADIUS_M;
+
     if (forestDrawRadiusM === Infinity) {
-        for (let i = 0; i < s.total; i++) copyTree(i);
+        for (let i = 0; i < s.total; i++) {
+            const src = i * 16;
+            const dx = camX - s.matrices[src + 12];
+            const dz = camZ - s.matrices[src + 14];
+            copyTree(i, dx * dx + dz * dz <= shadowRadiusSq);
+        }
     } else {
         const radius = forestDrawRadiusM;
         const radiusSq = radius * radius;
@@ -2827,33 +2934,42 @@ function rebuildForestInstances(camX, camZ) {
                 const src = i * 16;
                 const dx = camX - s.matrices[src + 12];
                 const dz = camZ - s.matrices[src + 14];
-                if (dx * dx + dz * dz > radiusSq) continue;
-                copyTree(i);
+                const d2 = dx * dx + dz * dz;
+                if (d2 > radiusSq) continue;
+                copyTree(i, d2 <= shadowRadiusSq);
             }
         }
     }
 
-    for (let v = 0; v < variantCount; v++) {
-        const pair = s.variants[v];
-        pair.wood.count = counts[v];
-        pair.leaves.count = leafCounts[v];
+    // Габаритная сфера InstancedMesh кэшируется движком при первом расчёте
+    // (Frustum.intersectsObject считает её лениво и больше не пересчитывает).
+    // Инстансы перезаписаны — сферу нужно сбросить, иначе отсечение по фрустуму
+    // работает по старому набору деревьев: вдали от места первой сборки лес
+    // целиком пропадает и появляется при повороте камеры.
+    function applyCounts(pair, woodCount, leafCount) {
+        pair.wood.count = woodCount;
+        pair.leaves.count = leafCount;
         pair.wood.instanceMatrix.needsUpdate = true;
         pair.leaves.instanceMatrix.needsUpdate = true;
         pair.leaves.instanceColor.needsUpdate = true;
-
-        // Габаритная сфера InstancedMesh кэшируется движком при первом расчёте
-        // (Frustum.intersectsObject считает её лениво и больше не пересчитывает).
-        // Инстансы перезаписаны — сферу нужно сбросить, иначе отсечение по фрустуму
-        // работает по старому набору деревьев: вдали от места первой сборки лес
-        // целиком пропадает и появляется при повороте камеры.
         pair.wood.boundingSphere = null;
         pair.leaves.boundingSphere = null;
+    }
+
+    for (let v = 0; v < variantCount; v++) {
+        applyCounts(s.variants[v], counts[v], leafCounts[v]);
+        applyCounts(s.farVariants[v], farCounts[v], farLeafCounts[v]);
     }
 
     if (s.bushes) {
         s.bushes.count = bushCount;
         s.bushes.instanceMatrix.needsUpdate = true;
         s.bushes.boundingSphere = null;
+    }
+    if (s.farBushes) {
+        s.farBushes.count = farBushCount;
+        s.farBushes.instanceMatrix.needsUpdate = true;
+        s.farBushes.boundingSphere = null;
     }
 
     // Скалы: простой перебор всех — их немного (до ROCK_MAX_COUNT), «корзины»
@@ -3509,6 +3625,8 @@ function loadMapObjects() {
     allRoadPoints.length = 0;
     allAditPoints.length = 0;
     roadGrid = null;
+    terraceRoadGrid = null;
+    terraceRoadGridCount = -1;
 
     objects.forEach(obj => {
         if (obj.type === 'road') {
@@ -3716,15 +3834,15 @@ function loadMapObjects() {
     ruins.count = rIdx;
 
     // 3. Меши леса по вариантам + корзины деревьев для выборки по радиусу
-    const forestMeshes = TREE_VARIANTS.map((variantGeo, v) => {
-        const count = Math.max(1, variantTotals[v]);
-
+    // На каждый вариант — два набора: ближние деревья (с тенью) и дальние (без тени).
+    // Буферы выделены с запасом на все деревья варианта: ближним может стать любое.
+    const makeTreePair = (variantGeo, count, castShadow) => {
         const wood   = new THREE.InstancedMesh(variantGeo.wood,   trunkMat, count);
         const leaves = new THREE.InstancedMesh(variantGeo.leaves, treeMat,  count);
 
-        wood.castShadow = true;
+        wood.castShadow = castShadow;
         wood.receiveShadow = true;
-        leaves.castShadow = true;
+        leaves.castShadow = castShadow;
         leaves.receiveShadow = true;
 
         // Выделяем буфер инстанс-цветов: значения заполнит rebuildForestInstances
@@ -3732,12 +3850,23 @@ function loadMapObjects() {
         for (let i = 0; i < count; i++) leaves.setColorAt(i, white);
 
         return { wood, leaves };
-    });
+    };
+
+    const forestMeshes = TREE_VARIANTS.map((variantGeo, v) =>
+        makeTreePair(variantGeo, Math.max(1, variantTotals[v]), true));
+    const farForestMeshes = TREE_VARIANTS.map((variantGeo, v) =>
+        makeTreePair(variantGeo, Math.max(1, variantTotals[v]), false));
 
     const bushes = new THREE.InstancedMesh(bushGeo, bushMat, Math.max(1, bushTotal));
     bushes.castShadow = true;
     bushes.receiveShadow = true;
     bushes.count = 0;
+
+    // Дальние кусты: теней не отбрасывают (в проход теней не попадают)
+    const farBushes = new THREE.InstancedMesh(bushGeo, bushMat, Math.max(1, bushTotal));
+    farBushes.castShadow = false;
+    farBushes.receiveShadow = true;
+    farBushes.count = 0;
 
     // Корзины 500 м: стартовые индексы и список деревьев в каждой
     function buildForestCells(indexOf, total) {
@@ -3754,7 +3883,9 @@ function loadMapObjects() {
     const treeCells = buildForestCells(treeCellOf, treeIdx);
 
     forestState.variants = forestMeshes;
+    forestState.farVariants = farForestMeshes;
     forestState.bushes = bushes;
+    forestState.farBushes = farBushes;
     forestState.total = treeIdx;
     forestState.matrices = treeMatrices;
     forestState.colors = treeColors;
@@ -3786,7 +3917,12 @@ function loadMapObjects() {
         scene.add(pair.wood);
         scene.add(pair.leaves);
     });
+    farForestMeshes.forEach(pair => {
+        scene.add(pair.wood);
+        scene.add(pair.leaves);
+    });
     scene.add(bushes);
+    scene.add(farBushes);
 
     // Первичная раскладка видимого набора
     rebuildForestInstances(camera.position.x, camera.position.z);
@@ -4453,6 +4589,7 @@ function animate() {
     keepCameraAboveGround(1.75); // <-- Гарантирует, что ни один край экрана не уйдёт под склон
 
     updateForestDraw();
+    updateShadowCamera();
     updateMinimap();
 
     renderer.render(scene, camera);

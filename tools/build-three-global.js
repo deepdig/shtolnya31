@@ -6,10 +6,16 @@
  * Модули браузер не грузит по file:// (CORS, origin 'null'), поэтому для запуска
  * index.html двойным щелчком нужна обычная сборка, выставляющая window.THREE.
  *
+ * В сборку попадают только классы и константы из списка NEEDED (ниже): остальное
+ * tree-shaking выбрасывает, и файл меньше. Если в игре появился новый THREE.xxx,
+ * допишите его имя в NEEDED и пересоберите.
+ *
  * Запуск:  bun tools/build-three-global.js [версия]
  *          (по умолчанию 187)
  *
- * Требуется рядом исходник data/threejs/<версия>/build/three.module.js.
+ * Требуются рядом исходники data/threejs/<версия>/build/three.module.js и
+ * three.core.js (из npm-пакета three@<версия>, например
+ * https://unpkg.com/three@0.187.0/build/three.module.js и three.core.js).
  */
 
 import { stat, unlink, writeFile } from 'node:fs/promises';
@@ -18,9 +24,79 @@ import { fileURLToPath } from 'node:url';
 
 const version = process.argv[ 2 ] ?? '187';
 
+// Всё, что берут из THREE страницы проекта (index.html и data/*.html) и аддоны.
+// Controls, Euler и Vector3 нужны PointerLockControls.js (Controls берётся не как THREE.Controls).
+// Список сверен с grep по THREE.xxx во всех html/js проекта.
+const NEEDED = [
+	'ACESFilmicToneMapping',
+	'AmbientLight',
+	'BackSide',
+	'BoxGeometry',
+	'BufferGeometry',
+	'CanvasTexture',
+	'CatmullRomCurve3',
+	'CircleGeometry',
+	'ClampToEdgeWrapping',
+	'Clock',
+	'Color',
+	'ConeGeometry',
+	'Controls',
+	'CylinderGeometry',
+	'DataTexture',
+	'DirectionalLight',
+	'DoubleSide',
+	'Euler',
+	'Float32BufferAttribute',
+	'Fog',
+	'FogExp2',
+	'Group',
+	'HemisphereLight',
+	'IcosahedronGeometry',
+	'InstancedMesh',
+	'Line',
+	'LineBasicMaterial',
+	'LinearFilter',
+	'LinearMipmapLinearFilter',
+	'MathUtils',
+	'Matrix4',
+	'Mesh',
+	'MeshBasicMaterial',
+	'MeshLambertMaterial',
+	'MeshPhysicalMaterial',
+	'MeshStandardMaterial',
+	'Object3D',
+	'OctahedronGeometry',
+	'PCFSoftShadowMap',
+	'PerspectiveCamera',
+	'PlaneGeometry',
+	'PointLight',
+	'Quaternion',
+	'RGBAFormat',
+	'Raycaster',
+	'RedFormat',
+	'RepeatWrapping',
+	'SRGBColorSpace',
+	'Scene',
+	'ShaderChunk',
+	'ShaderMaterial',
+	'SphereGeometry',
+	'SpotLight',
+	'Sprite',
+	'SpriteMaterial',
+	'TorusGeometry',
+	'TubeGeometry',
+	'Uint32BufferAttribute',
+	'UnsignedByteType',
+	'Vector2',
+	'Vector3',
+	'Vector4',
+	'WebGLRenderer'
+];
+
 const root = resolve( dirname( fileURLToPath( import.meta.url ) ), '..' );
 const buildDir = join( root, 'data', 'threejs', version, 'build' );
 const modulePath = join( buildDir, 'three.module.js' );
+const corePath = join( buildDir, 'three.core.js' );
 const outfile = join( buildDir, 'three.global.js' );
 
 // Временная точка входа лежит рядом с three.module.js, чтобы относительный импорт
@@ -30,19 +106,20 @@ const tmpEntry = join( buildDir, 'three.global.entry.tmp.js' );
 try {
 
 	await stat( modulePath );
+	await stat( corePath );
 
 } catch {
 
-	console.error( `Не найден исходник: ${ modulePath }` );
+	console.error( `Не найдены исходники: ${ modulePath } или ${ corePath }` );
 	process.exit( 1 );
 
 }
 
 const entrySource = [
-	`import * as THREE_NS from './three.module.js';`,
-	// Копируем namespace в обычный объект: namespace-объекты модулей заморожены,
+	`import { ${ NEEDED.join( ', ' ) } } from './three.module.js';`,
+	// Собираем обычный объект: namespace-объекты модулей заморожены,
 	// а классическим аддонам нужно дописывать THREE.PointerLockControls.
-	`globalThis.THREE = Object.assign( {}, THREE_NS );`,
+	`globalThis.THREE = { ${ NEEDED.join( ', ' ) } };`,
 	``
 ].join( '\n' );
 
@@ -67,6 +144,15 @@ try {
 
 	}
 
+	// Bun.build() с опцией outfile в Bun 1.4 не пишет файл сам — сохраняем вручную.
+	const artifact = result.outputs.find( ( o ) => o.kind === 'entry-point' ) ?? result.outputs[ 0 ];
+	if ( ! artifact ) {
+
+		console.error( 'Сборка не дала выходного файла' );
+		process.exit( 1 );
+
+	}
+	await writeFile( outfile, new Uint8Array( await artifact.arrayBuffer() ) );
 	built = true;
 
 } finally {
@@ -78,6 +164,6 @@ try {
 if ( built ) {
 
 	const { size } = await stat( outfile );
-	console.log( `three.js r${ version }: ${ outfile } (${ ( size / 1024 / 1024 ).toFixed( 2 ) } МБ)` );
+	console.log( `three.js r${ version }: ${ outfile } (${ ( size / 1024 ).toFixed( 0 ) } КБ)` );
 
 }
