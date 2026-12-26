@@ -74,7 +74,7 @@
         #start-panel.visible, #forest-panel.visible, #adit-panel.visible, #sign-panel.visible { display: block; }
         #start-panel .hint, #forest-panel .hint, #adit-panel .hint, #sign-panel .hint { font-size: 11px; color: #6ba3d9; margin-bottom: 8px; line-height: 1.4; }
         #start-panel label, #forest-panel label, #adit-panel label, #sign-panel label { margin-bottom: 6px; }
-        #start-panel input, #forest-panel input, #adit-panel input, #sign-panel input, #sign-panel select { font-size: 12px; padding: 4px; }
+        #start-panel input, #forest-panel input, #adit-panel input, #adit-panel select, #sign-panel input, #sign-panel select { font-size: 12px; padding: 4px; }
         #start-panel button { font-size: 12px; padding: 6px; margin-top: 4px; }
         #sign-panel { background: #241f16; border-color: #6a5530; }
         #sign-panel .hint { color: #d9b978; }
@@ -141,6 +141,7 @@
                 <button class="tool-btn" id="tool-tree" onclick="setTool('tree')"><span class="tool-num">3</span>🌳 Дерево</button>
                 <button class="tool-btn" id="tool-adit" onclick="setTool('adit')"><span class="tool-num">4</span>🚪 Штольня</button>
                 <button class="tool-btn" id="tool-ruin" onclick="setTool('ruin')"><span class="tool-num">5</span>🧱 Руины</button>
+                <button class="tool-btn" id="tool-pit" onclick="setTool('pit')"><span class="tool-num">H</span>🕳 Шахта</button>
                 <button class="tool-btn" id="tool-road" onclick="setTool('road')"><span class="tool-num">6</span>🛣 Дорога</button>
                 <button class="tool-btn" id="tool-forest" onclick="setTool('forest')"><span class="tool-num">7</span>🌲 Лес (кисть)</button>
                 <button class="tool-btn" id="tool-sign" onclick="setTool('sign')"><span class="tool-num">8</span>🪧 Табличка</button>
@@ -233,6 +234,21 @@
                     <option value="data/shtolnya41.html"></option>
                 </datalist>
                 <label>Угол новой (°): <input type="number" id="adit-angle-new" min="-360" max="360" step="1" placeholder="случайный"></label>
+                <label>Тип новой:
+                    <select id="adit-style-new">
+                        <option value="classic">Классическая (как сейчас)</option>
+                        <option value="flush">Вровень с землёй</option>
+                        <option value="round">Круглый бетонный туннель</option>
+                        <option value="rect">Прямоугольный бетонный туннель</option>
+                        <option value="shaft">Вертикальная вентиляционная шахта</option>
+                    </select>
+                </label>
+                <label>Дверь новой:
+                    <select id="adit-door-new">
+                        <option value="double">Две створки</option>
+                        <option value="grille">Ржавая решётка</option>
+                    </select>
+                </label>
                 <div id="adit-list"></div>
             </div>
 
@@ -977,6 +993,35 @@
         // === НАЗВАНИЯ ШТОЛЕН ===
         const DEFAULT_ADIT_LABEL = 'Штольня';
         const DEFAULT_ADIT_URL = 'data/shtolnya31.html';
+        const ADIT_STYLES = [
+            { id: 'classic', name: 'Классическая (как сейчас)' },
+            { id: 'flush', name: 'Вровень с землёй' },
+            { id: 'round', name: 'Круглый бетонный туннель' },
+            { id: 'rect', name: 'Прямоугольный бетонный туннель' },
+            { id: 'shaft', name: 'Вертикальная вентиляционная шахта' }
+        ];
+        const ADIT_DOORS = [
+            { id: 'double', name: 'Две створки' },
+            { id: 'grille', name: 'Ржавая решётка' }
+        ];
+
+        function aditStyleId(obj) {
+            return obj && ADIT_STYLES.some(s => s.id === obj.aditStyle) ? obj.aditStyle : 'classic';
+        }
+
+        function aditDoorId(obj) {
+            return obj && obj.aditDoor === 'grille' ? 'grille' : 'double';
+        }
+
+        function getNewAditStyle() {
+            const el = document.getElementById('adit-style-new');
+            return ADIT_STYLES.some(s => s.id === (el && el.value)) ? el.value : 'classic';
+        }
+
+        function getNewAditDoor() {
+            const el = document.getElementById('adit-door-new');
+            return ADIT_DOORS.some(d => d.id === (el && el.value)) ? el.value : 'double';
+        }
 
         function getNewAditLabel() {
             const el = document.getElementById('adit-label');
@@ -1126,11 +1171,59 @@
                 angleRow.appendChild(angleInput);
                 angleRow.appendChild(angleBtn);
 
+                // Тип штольни: классическая, вровень с землёй, круглый/прямоугольный туннель
+                const styleRow = document.createElement('div');
+                styleRow.className = 'adit-geo-row';
+                const styleLabel = document.createElement('span');
+                styleLabel.textContent = 'Тип';
+                styleLabel.style.width = '34px';
+                const styleSel = document.createElement('select');
+                for (const st of ADIT_STYLES) {
+                    const o = document.createElement('option');
+                    o.value = st.id;
+                    o.textContent = st.name;
+                    styleSel.appendChild(o);
+                }
+                styleSel.value = aditStyleId(adit);
+                styleSel.addEventListener('change', () => {
+                    adit.aditStyle = styleSel.value;
+                    gestureChanged = true;
+                    updateObjectPanel();
+                    drawOverlay();
+                });
+                styleRow.appendChild(styleLabel);
+                styleRow.appendChild(styleSel);
+
+                // Входная дверь: две створки или ржавая решётка
+                const doorRow = document.createElement('div');
+                doorRow.className = 'adit-geo-row';
+                const doorLabel = document.createElement('span');
+                doorLabel.textContent = 'Дверь';
+                doorLabel.style.width = '34px';
+                const doorSel = document.createElement('select');
+                for (const dr of ADIT_DOORS) {
+                    const o = document.createElement('option');
+                    o.value = dr.id;
+                    o.textContent = dr.name;
+                    doorSel.appendChild(o);
+                }
+                doorSel.value = aditDoorId(adit);
+                doorSel.addEventListener('change', () => {
+                    adit.aditDoor = doorSel.value;
+                    gestureChanged = true;
+                    updateObjectPanel();
+                    drawOverlay();
+                });
+                doorRow.appendChild(doorLabel);
+                doorRow.appendChild(doorSel);
+
                 row.appendChild(title);
                 row.appendChild(geoRow);
                 row.appendChild(input);
                 row.appendChild(urlInput);
                 row.appendChild(angleRow);
+                row.appendChild(styleRow);
+                row.appendChild(doorRow);
                 list.appendChild(row);
             });
         }
@@ -1679,6 +1772,7 @@
             tree: '🌳 Дерево',
             adit: '⛏ Штольня',
             sign: '🪧 Табличка',
+            pit: '🕳 Вертикальная шахта',
             road: '🛣 Дорога'
         };
 
@@ -1807,6 +1901,46 @@
                     obj.aditAngle = v * Math.PI / 180;
                 });
                 angleInp.addEventListener('change', () => { updateAditUI(); });
+                const styleWrap = document.createElement('label');
+                styleWrap.textContent = 'Тип штольни';
+                styleWrap.style.gridColumn = '1 / -1';
+                const styleObjSel = document.createElement('select');
+                styleObjSel.id = 'obj-adit-style';
+                for (const st of ADIT_STYLES) {
+                    const o = document.createElement('option');
+                    o.value = st.id;
+                    o.textContent = st.name;
+                    styleObjSel.appendChild(o);
+                }
+                styleObjSel.value = aditStyleId(obj);
+                styleObjSel.addEventListener('change', () => {
+                    obj.aditStyle = styleObjSel.value;
+                    gestureChanged = true;
+                    updateAditUI();
+                    drawOverlay();
+                });
+                styleWrap.appendChild(styleObjSel);
+                grid.appendChild(styleWrap);
+                const doorWrap = document.createElement('label');
+                doorWrap.textContent = 'Входная дверь';
+                doorWrap.style.gridColumn = '1 / -1';
+                const doorObjSel = document.createElement('select');
+                doorObjSel.id = 'obj-adit-door';
+                for (const dr of ADIT_DOORS) {
+                    const o = document.createElement('option');
+                    o.value = dr.id;
+                    o.textContent = dr.name;
+                    doorObjSel.appendChild(o);
+                }
+                doorObjSel.value = aditDoorId(obj);
+                doorObjSel.addEventListener('change', () => {
+                    obj.aditDoor = doorObjSel.value;
+                    gestureChanged = true;
+                    updateAditUI();
+                    drawOverlay();
+                });
+                doorWrap.appendChild(doorObjSel);
+                grid.appendChild(doorWrap);
             } else if (obj.type === 'sign') {
                 objTextField(grid, 'obj-label', 'Надпись', obj.label || '', v => { obj.label = v; updateSignUI(); });
             }
@@ -1851,6 +1985,7 @@
             tree:   { title: 'Дерево', hint: 'ЛКМ — поставить дерево, ПКМ — убрать ближайшее.' },
             adit:   { title: 'Штольня', hint: 'ЛКМ — поставить штольню, ПКМ — удалить ближайшую. Название и ссылка — ниже.' },
             ruin:   { title: 'Руины', hint: 'ЛКМ — поставить руину, ПКМ — удалить. Тип и размеры — ниже или в списке руин.' },
+            pit:    { title: 'Вертикальная шахта', hint: 'ЛКМ — поставить вертикальную шахту (провал в земле), ПКМ — удалить ближайшую.' },
             road:   { title: 'Дорога', hint: 'ЛКМ + протяжка — нарисовать дорогу; отпустите кнопку, чтобы завершить. Конец новой дороги липнет к концу существующей.' },
             forest: { title: 'Лес (кисть)', hint: 'ЛКМ — рисовать лес, ПКМ — стирать только деревья. Плотность — ниже, радиус — в блоке «Кисть».' },
             sign:   { title: 'Табличка', hint: 'ЛКМ — поставить табличку, ПКМ — удалить ближайшую. Надпись, иконка и цвета — ниже.' },
@@ -1861,7 +1996,7 @@
         const TOOL_HOTKEYS = {
             Digit1: 'raise', Digit2: 'lower', Digit3: 'tree', Digit4: 'adit',
             Digit5: 'ruin', Digit6: 'road', Digit7: 'forest', Digit8: 'sign',
-            Digit9: 'start', Digit0: 'erase', KeyM: 'move'
+            Digit9: 'start', Digit0: 'erase', KeyM: 'move', KeyH: 'pit'
         };
         const BRUSH_TOOLS = new Set(['raise', 'lower', 'forest', 'erase']);
         const TOOL_PANEL_TOOLS = new Set(['start', 'forest', 'adit', 'sign', 'ruin', 'move']);
@@ -2047,7 +2182,7 @@
                     eraseForestAt(pos.x, pos.y);
                     isRightDrag = true;
                     drawOverlay();
-                } else if (currentTool === 'tree' || currentTool === 'adit' || currentTool === 'ruin' || currentTool === 'sign') {
+                } else if (currentTool === 'tree' || currentTool === 'adit' || currentTool === 'ruin' || currentTool === 'sign' || currentTool === 'pit') {
                     // Удалить один ближайший объект того же типа, что и инструмент
                     eraseSingleObjectAt(pos.x, pos.y, currentTool);
                     // Без этого mouseup не завершит жест и удаление не попадёт в историю
@@ -2099,7 +2234,7 @@
             if (currentTool === 'erase') {
                 eraseAt(pos.x, pos.y);
                 drawOverlay();
-            } else if (currentTool === 'tree' || currentTool === 'adit' || currentTool === 'ruin' || currentTool === 'sign') {
+            } else if (currentTool === 'tree' || currentTool === 'adit' || currentTool === 'ruin' || currentTool === 'sign' || currentTool === 'pit') {
                 placeObject(currentTool, pos.x, pos.y);
             } else if (currentTool === 'forest') {
                 paintForest(pos.x, pos.y);
@@ -2263,6 +2398,7 @@
                 : 0;
             const obj = { type, x, y, angle, aditAngle };
             if (type === 'sign') delete obj.aditAngle;
+            if (type === 'pit') delete obj.aditAngle;
             if (type === 'ruin') {
                 delete obj.aditAngle;
                 const sel = document.getElementById('ruin-type-new');
@@ -2277,6 +2413,8 @@
             if (type === 'adit') {
                 obj.label = getNewAditLabel();
                 obj.url = getNewAditUrl();
+                obj.aditStyle = getNewAditStyle();
+                obj.aditDoor = getNewAditDoor();
             }
             if (type === 'sign') Object.assign(obj, getNewSignSettings());
             mapObjects.push(obj);
@@ -2521,7 +2659,7 @@
         function nearestObjectAt(x, y, radius) {
             let best = null;
             for (const obj of mapObjects) {
-                if (obj.type !== 'adit' && obj.type !== 'ruin' && obj.type !== 'sign') continue;
+                if (obj.type !== 'adit' && obj.type !== 'ruin' && obj.type !== 'sign' && obj.type !== 'pit') continue;
                 const d = Math.hypot(obj.x - x, obj.y - y);
                 const reach = obj.type === 'ruin' ? Math.max(radius, ruinRadiusPx(obj)) : radius;
                 if (d <= reach && (!best || d < best.dist)) best = { obj, dist: d };
@@ -2950,6 +3088,22 @@
                     const rad = ruinRadiusPx(obj) * zoom;
                     if (!onScreen(obj.x, obj.y, rad + 40)) continue;
                     drawRuin(ctxOverlay, obj, sx(obj.x), sy(obj.y), zoom);
+                } else if (obj.type === 'pit') {
+                    if (!onScreen(obj.x, obj.y, 40)) continue;
+                    const px = sx(obj.x), py = sy(obj.y);
+                    ctxOverlay.beginPath();
+                    ctxOverlay.arc(px, py, 7, 0, Math.PI * 2);
+                    ctxOverlay.fillStyle = '#2a2622';
+                    ctxOverlay.fill();
+                    ctxOverlay.lineWidth = 2;
+                    ctxOverlay.strokeStyle = '#ffd700';
+                    ctxOverlay.stroke();
+                    ctxOverlay.font = 'bold 9px sans-serif';
+                    ctxOverlay.textAlign = 'center';
+                    ctxOverlay.textBaseline = 'middle';
+                    ctxOverlay.fillStyle = '#ffd700';
+                    ctxOverlay.fillText('☢', px, py + 0.5);
+                    ctxOverlay.textBaseline = 'alphabetic';
                 }
             }
 

@@ -1,0 +1,1234 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <title>Электричка</title>
+    <style>
+        html, body { margin: 0; padding: 0; overflow: hidden; background: #000; }
+        canvas { display: block; }
+        /* маркер версии сборки — плавно гаснет, чтобы не мешать */
+        #ver {
+            position: fixed; left: 10px; bottom: 8px; z-index: 10;
+            font: 11px/1.2 monospace; color: rgba(255,255,255,0.55);
+            text-shadow: 0 1px 2px #000; pointer-events: none;
+            animation: verFade 10s forwards;
+        }
+        @keyframes verFade { 0%,70% { opacity: 1; } 100% { opacity: 0; } }
+    </style>
+</head>
+<body>
+    <div id="ver">Электричка v8 — деревья и дома стоят на поверхности холмов</div>
+    
+    <script src="threejs/187/build/three.global.js"></script>
+    <script>
+    (() => {
+        // ============================================================
+        //  Настройки сцены
+        // ============================================================
+        const SPEED = 28;           // скорость поезда, м/с (~100 км/ч)
+        const Z_MAX = 560;          // где мир "умирает" (позади камеры)
+        const Z_MIN = -70;          // левый край маршрута (стартовая раздача секций ЛЭП)
+        const Z_RANGE = Z_MAX - Z_MIN;
+
+        const rand = (a, b) => a + Math.random() * (b - a);
+        const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
+
+        // ============================================================
+        //  Зоны пейзажа: мир за окном меняется «полосами» вдоль маршрута —
+        //  открытые поля, поля с редкими деревьями, холмы, деревня, лес и т.д.
+        // ============================================================
+        const ZONE_TYPES = [
+            { id: 'fields',        label: 'поля',                      treeP: 0.01, houseP: 0.01, fieldP: 1.0,  bumpP: 0,    },
+            { id: 'fields_trees',  label: 'поля с редкими деревцами',  treeP: 0.03, houseP: 0.02, fieldP: 1.0,  bumpP: 0.01, bump: 'hill'},
+            { id: 'hills',         label: 'поля с холмами',            treeP: 0.15, houseP: 0.03, fieldP: 0.8,  bumpP: 0.6,  bump: 'hill'},
+            { id: 'field_houses',  label: 'поля с редкими домами',     treeP: 0.10, houseP: 0.10, fieldP: 1.0,  bumpP: 0.01, },
+            { id: 'forest',        label: 'лес',                       treeP: 1.0,  houseP: 0.01, fieldP: 0.05, bumpP: 0.1,  bump: 'hill'},
+            { id: 'forest_houses', label: 'лес с редкими домами',      treeP: 0.85, houseP: 0.10, fieldP: 0.3,  bumpP: 0,    },
+            { id: 'village',       label: 'деревня',                   treeP: 0.22, houseP: 1.0,  fieldP: 0.3,  bumpP: 0,    village: true   },
+            { id: 'mountains',     label: 'поля с горами',             treeP: 0.15, houseP: 0.08, fieldP: 0.9,  bumpP: 0.45, bump: 'mountain'},
+        ];
+
+        // Хронология зон по пройденному расстоянию (метры пути).
+        let traveled = 0;                 // сколько метров проехал поезд
+        const zoneList = [];
+        let zonesCovered = 0;
+        function ensureZones(upTo) {
+            while (zonesCovered < upTo) {
+                const prev = zoneList.length ? zoneList[zoneList.length - 1].type.id : null;
+                let type;
+                do { type = pick(ZONE_TYPES); } while (type.id === prev);
+                const len = rand(170, 420); // длина полосы пейзажа, м
+                zoneList.push({ type, start: zonesCovered, end: zonesCovered + len });
+                zonesCovered += len;
+            }
+        }
+        function zoneAt(d) {
+            ensureZones(d + 800);
+            let i = zoneList.length - 1;
+            while (i > 0 && zoneList[i].start > d) i--;
+            return zoneList[i].type;
+        }
+
+        // «Дальность видимости» объекта: сколько метров проедет поезд,
+        // пока объект не окажется в зоне видимости окна. По ней объект
+        // получает зону пейзажа — так полосы пейзажа сменяются у горизонта.
+        function visibilityDistance(x, pad) {
+            const zEdge = -(x * 1.1 + pad);
+            return Z_MAX - zEdge;
+        }
+
+        // ============================================================
+        //  Рендерер, сцена, камера
+        // ============================================================
+        const renderer = new THREE.WebGLRenderer({ antialias: true });
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.outputColorSpace = THREE.SRGBColorSpace;
+        document.body.appendChild(renderer.domElement);
+
+        const scene = new THREE.Scene();
+        scene.fog = new THREE.Fog(0xbccfe0, 70, 900);
+
+        const camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.05, 2200);
+        const CAM_BASE = new THREE.Vector3(0.05, 1.85, 0);
+        camera.position.copy(CAM_BASE);
+
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+        // ============================================================
+        //  Небо (градиентный купол) и освещение
+        // ============================================================
+        const sky = new THREE.Mesh(
+            new THREE.SphereGeometry(1600, 24, 12),
+            new THREE.ShaderMaterial({
+                side: THREE.BackSide,
+                depthWrite: false,
+                uniforms: {
+                    topColor:    { value: new THREE.Color(0x5f8fc4) },
+                    midColor:    { value: new THREE.Color(0xbccfe0) },
+                    bottomColor: { value: new THREE.Color(0xd8dce2) },
+                },
+                vertexShader: `
+                    varying vec3 vPos;
+                    void main() {
+                        vPos = position;
+                        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+                    }`,
+                fragmentShader: `
+                    uniform vec3 topColor, midColor, bottomColor;
+                    varying vec3 vPos;
+                    void main() {
+                        float h = normalize(vPos).y;
+                        vec3 col = h > 0.12
+                            ? mix(midColor, topColor, smoothstep(0.12, 0.6, h))
+                            : mix(bottomColor, midColor, smoothstep(-0.05, 0.12, h));
+                        gl_FragColor = vec4(col, 1.0);
+                    }`,
+            })
+        );
+        scene.add(sky);
+
+        const hemi = new THREE.HemisphereLight(0xcfe0f0, 0x4a5a3a, 1.05);
+        scene.add(hemi);
+
+        const sun = new THREE.DirectionalLight(0xfff2dd, 1.6);
+        sun.position.set(-120, 180, -80);
+        scene.add(sun);
+
+        // ============================================================
+        //  Земля
+        // ============================================================
+        const ground = new THREE.Mesh(
+            new THREE.PlaneGeometry(2600, 2600),
+            new THREE.MeshLambertMaterial({
+                color: 0x51683e,
+                polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1,
+            })
+        );
+        ground.rotation.x = -Math.PI / 2;
+        ground.position.y = -0.02;
+        scene.add(ground);
+
+        // Полоса гравия под "нашими" рельсами
+        const gravel = new THREE.Mesh(
+            new THREE.PlaneGeometry(4.4, 2600),
+            new THREE.MeshLambertMaterial({
+                color: 0x6e675e,
+                polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1,
+            })
+        );
+        gravel.rotation.x = -Math.PI / 2;
+        gravel.position.set(4.7, 0.01, 0);
+        scene.add(gravel);
+
+        // Рельсы (непрерывные, не требуют переработки)
+        const railMat = new THREE.MeshStandardMaterial({ color: 0x9a9aa2, metalness: 0.8, roughness: 0.35 });
+        for (const rx of [4.05, 5.35]) {
+            const rail = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.12, 2600), railMat);
+            rail.position.set(rx, 0.08, 0);
+            scene.add(rail);
+        }
+
+        // ============================================================
+        //  Поля (лоскутный угодья, InstancedMesh + цвета инстансов)
+        // ============================================================
+        const FIELD_COLORS = [0x6d7d3a, 0x7a8f4e, 0xc2b25e, 0x8f9d5a, 0x5f7a45, 0xa89a4e, 0x74894a];
+        const FIELD_COUNT = 46;
+        const fieldMesh = new THREE.InstancedMesh(
+            new THREE.PlaneGeometry(1, 1),
+            new THREE.MeshLambertMaterial({
+                color: 0xffffff,
+                // чтобы поля не мерцали (z-fighting) с землёй и друг с другом
+                polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
+            }),
+            FIELD_COUNT
+        );
+        fieldMesh.rotation.x = -Math.PI / 2;
+        fieldMesh.position.y = 0.02;
+        scene.add(fieldMesh);
+
+        const fields = [];
+        for (let i = 0; i < FIELD_COUNT; i++) fields.push({});
+
+        function randomizeField(f, initial) {
+            f.x = rand(11, 130);
+            f.sx = rand(18, 60);
+            f.sz = rand(24, 90);
+            // Рождение за границей сектора видимости окна (с запасом на поворот
+            // головы мышью и размер объекта): поле не должно возникать в середине
+            // кадра — оно должно въезжать в кадр краем окна.
+            const zEdge = -(f.x * 1.1 + f.sz / 2 + 30);
+            f.z = initial ? rand(zEdge, Z_MAX) : zEdge - rand(0, 60);
+            f.color = pick(FIELD_COLORS);
+            // своя микровысота у каждого поля — плоскости не совпадают
+            f.y = rand(0.01, 0.045);
+            if (initial) {
+                // стартовая раскладка: зона определяется по расстоянию до появления в окне
+                f.active = Math.random() < zoneAt(visibilityDistance(f.x, f.sz / 2 + 30)).fieldP;
+            } else {
+                f.active = true;
+            }
+        }
+        function writeField(i) {
+            const f = fields[i];
+            const m = new THREE.Matrix4();
+            if (f.active === false) {
+                // спрятанное поле: нулевой масштаб — невидимо
+                m.makeScale(0, 0, 0);
+                m.setPosition(f.x, -f.z, f.y);
+            } else {
+                m.makeScale(f.sx, f.sz, 1);
+                // плоскость повёрнута на -90° по X: локальный y -> мировой -z
+                m.setPosition(f.x, -f.z, f.y);
+            }
+            fieldMesh.setMatrixAt(i, m);
+            fieldMesh.setColorAt(i, new THREE.Color(f.color));
+            fieldMesh.instanceMatrix.needsUpdate = true;
+            if (fieldMesh.instanceColor) fieldMesh.instanceColor.needsUpdate = true;
+        }
+
+        // ============================================================
+        //  Лес (инстансированные стволы + одна форма кроны — хвойный
+        //  конус с вершинным шумом; разнообразие за счёт размера,
+        //  толщины и оттенка стволов/крон)
+        // ============================================================
+        const TREE_COUNT = 480;
+        const trunkMesh = new THREE.InstancedMesh(
+            new THREE.CylinderGeometry(0.1, 0.16, 1, 5),
+            new THREE.MeshLambertMaterial({ color: 0xffffff }),
+            TREE_COUNT
+        );
+        scene.add(trunkMesh);
+
+        // Шум для вершин крон (детерминированный, геометрия строится один раз)
+        function treeNoise(x, y, z) {
+            return Math.sin(x * 6.3 + z * 2.1) * 0.5
+                 + Math.sin(y * 8.1 - x * 4.3) * 0.3
+                 + Math.sin(z * 10.7 + y * 5.9) * 0.2;
+        }
+
+        // Хвойное: конус с неровной «юбкой» (шум гаснет к макушке)
+        function makeConiferGeometry() {
+            const geo = new THREE.ConeGeometry(1, 1, 8, 3);
+            const pos = geo.attributes.position;
+            const v = new THREE.Vector3();
+            for (let i = 0; i < pos.count; i++) {
+                v.fromBufferAttribute(pos, i);
+                const rad = Math.hypot(v.x, v.z);
+                if (rad > 1e-4) {
+                    const k = 1 + treeNoise(v.x * 1.4, v.y, v.z * 1.4) * 0.2 * Math.min(1, (0.5 - v.y) * 3);
+                    pos.setXYZ(i, v.x * k, v.y, v.z * k);
+                }
+            }
+            geo.computeVertexNormals();
+            return geo;
+        }
+
+        // Одна форма кроны для всех деревьев — без вариантов и переключения мешей
+        const crownMesh = new THREE.InstancedMesh(
+            makeConiferGeometry(),
+            new THREE.MeshLambertMaterial({ color: 0xffffff }),
+            TREE_COUNT
+        );
+        scene.add(crownMesh);
+
+        const LEAF_COLORS = [0x2f5228, 0x3a6330, 0x47703a, 0x456b30, 0x536b2c, 0x6a7a33]; // хвойные
+        const TRUNK_COLORS = [0x5d4630, 0x4a3a28, 0x6b543c];
+        const BIRCH_COLORS = [0xb9b2a4, 0xa8a094]; // светлые стволы берёз
+
+        const trees = [];
+        for (let i = 0; i < TREE_COUNT; i++) trees.push({});
+
+        function randomizeTree(t, initial) {
+            t.x = rand(10, 160);
+            // реже всего деревья у самых полей — густеют к лесу
+            if (Math.random() < 0.35) t.x = rand(45, 170);
+            // зона: при старте — по расстоянию до появления в окне, иначе текущая
+            const zone = initial
+                ? zoneAt(visibilityDistance(t.x, 2.6 + 30))
+                : zoneAt(traveled);
+            // одна форма (конус), разнообразие — размером и оттенком
+            t.h = rand(4.5, 11.5);          // высота кроны
+            t.r = rand(1.0, 2.3);           // радиус кроны
+            t.trunkH = rand(1.2, 2.8);
+            t.trunkR = rand(0.8, 1.3);
+            t.color = pick(LEAF_COLORS);
+            // иногда светлые стволы «берёз» среди хвойных — для пестроты
+            t.trunkColor = Math.random() < 0.12 ? pick(BIRCH_COLORS) : pick(TRUNK_COLORS);
+            // рождение за границей сектора видимости окна (см. randomizeField):
+            // дерево появляется не «из ниоткуда», а въезжает в кадр краем окна
+            const zEdge = -(t.x * 1.1 + t.r + 30);
+            t.z = initial ? rand(zEdge, Z_MAX) : zEdge - rand(0, 60);
+            // дерево не должно вырастать внутри дома: сдвигаем его дальше
+            // вдоль маршрута, пока точка кроны не выйдет из пятна дома
+            let guard = 0;
+            while (insideHouse(t.x, t.z, t.r + 1.0) && guard++ < 10) {
+                t.z -= rand(15, 60);
+            }
+            // высота основания: если дерево попало на холм — ставим на его
+            // поверхность (с небольшим заглублением — низкая полигональность
+            // mesh-ската чуть «провисает» между рёбрами, иначе дерево висело бы)
+            refreshBaseY(t);
+            if (initial) {
+                // стартовая раскладка: зона определяется по расстоянию до появления в окне
+                t.active = Math.random() < zone.treeP;
+            }
+        }
+
+        const _m = new THREE.Matrix4();
+        const _q = new THREE.Quaternion();
+        const _s = new THREE.Vector3();
+        const _p = new THREE.Vector3();
+        const _c = new THREE.Color();
+
+        function writeTree(i) {
+            const t = trees[i];
+            if (t.active === false) {
+                // спрятанное дерево: нулевой масштаб — невидимо
+                _p.set(t.x, 0.5, t.z);
+                _s.set(0, 0, 0);
+                _m.compose(_p, _q, _s);
+                trunkMesh.setMatrixAt(i, _m);
+                crownMesh.setMatrixAt(i, _m);
+                trunkMesh.instanceMatrix.needsUpdate = true;
+                crownMesh.instanceMatrix.needsUpdate = true;
+                return;
+            }
+            // ствол
+            _q.identity();
+            _p.set(t.x, t.baseY + t.trunkH / 2, t.z);
+            _s.set(t.trunkR, t.trunkH, t.trunkR);
+            _m.compose(_p, _q, _s);
+            trunkMesh.setMatrixAt(i, _m);
+            trunkMesh.setColorAt(i, _c.setHex(t.trunkColor));
+            // ВАЖНО: без этого GPU-буфер стволов не обновляется — стволы
+            // «замерзают» на старых позициях и расходятся с кронами
+            trunkMesh.instanceMatrix.needsUpdate = true;
+            if (trunkMesh.instanceColor) trunkMesh.instanceColor.needsUpdate = true;
+            // крона — один меш на все деревья, у каждого свой размер и оттенок
+            _p.set(t.x, t.baseY + t.trunkH + t.h / 2 - 0.1, t.z);
+            _s.set(t.r, t.h, t.r);
+            _m.compose(_p, _q, _s);
+            crownMesh.setMatrixAt(i, _m);
+            crownMesh.setColorAt(i, _c.setHex(t.color));
+            if (crownMesh.instanceColor) crownMesh.instanceColor.needsUpdate = true;
+            crownMesh.instanceMatrix.needsUpdate = true;
+        }
+
+        // ============================================================
+        //  Небольшие строения (домик = корпус + крыша-конус)
+        // ============================================================
+        const HOUSE_COUNT = 22;
+        const houseBody = new THREE.InstancedMesh(
+            new THREE.BoxGeometry(1, 1, 1),
+            new THREE.MeshLambertMaterial({ color: 0xffffff }),
+            HOUSE_COUNT
+        );
+        const houseRoof = new THREE.InstancedMesh(
+            new THREE.ConeGeometry(0.78, 1, 4),
+            new THREE.MeshLambertMaterial({ color: 0xffffff }),
+            HOUSE_COUNT
+        );
+        scene.add(houseBody, houseRoof);
+
+        const WALL_COLORS = [0xd9cbb0, 0xc9b18a, 0xe3ddd2, 0xb9c4c9, 0xd7b9a3, 0xf0ece0];
+        const ROOF_COLORS = [0x7a4a35, 0x8a5a3a, 0x5d666e, 0x93502f, 0x6b4030];
+        const houses = [];
+        for (let i = 0; i < HOUSE_COUNT; i++) houses.push({});
+
+        // Центр текущей «деревни»: дома в зонах village группируются вокруг него
+        const villageCenter = { x: 30, z: 0 };
+
+        // Проверка «попадания в застройку»: точка (x, z) с запасом pad
+        // не должна накладываться на активный дом. Используется при посадке
+        // дерева, чтобы ствол/крона не вырастали внутри дома.
+        function insideHouse(x, z, pad) {
+            for (let i = 0; i < HOUSE_COUNT; i++) {
+                const h = houses[i];
+                if (h.active === false || h.w === undefined) continue;
+                // радиус с учётом поворота и выноса крыши (×1.05)
+                const rad = Math.hypot(h.w, h.d) * 0.5 * 1.05 + pad;
+                const dx = x - h.x, dz = z - h.z;
+                if (dx * dx + dz * dz < rad * rad) return true;
+            }
+            return false;
+        }
+
+        // Симметричная проверка: точка (x, z) с запасом pad не должна
+        // накладываться на крону активного дерева. Используется при
+        // размещении дома, чтобы дом не строился внутри дерева.
+        function insideTree(x, z, pad) {
+            for (let i = 0; i < TREE_COUNT; i++) {
+                const t = trees[i];
+                if (t.active === false || t.r === undefined) continue;
+                const rad = t.r + pad;
+                const dx = x - t.x, dz = z - t.z;
+                if (dx * dx + dz * dz < rad * rad) return true;
+            }
+            return false;
+        }
+
+        function randomizeHouse(h, initial) {
+            h.x = rand(14, 110);
+            h.w = rand(3.5, 7);
+            h.d = rand(3.5, 7);
+            h.h = rand(2.5, 5);
+            h.rotY = rand(0, Math.PI);
+            h.bodyColor = pick(WALL_COLORS);
+            h.roofColor = pick(ROOF_COLORS);
+            h.roofH = rand(1.2, 2.2);
+            // рождение за границей сектора видимости окна (см. randomizeField)
+            const zEdge = -(h.x * 1.1 + 30);
+            h.z = initial ? rand(zEdge, Z_MAX) : zEdge - rand(0, 60);
+            // зона: при старте — по расстоянию до появления в окне, иначе текущая
+            const zone = initial ? zoneAt(visibilityDistance(h.x, 30)) : zoneAt(traveled);
+            if (initial) h.active = Math.random() < zone.houseP;
+            // деревня: дома сбиваются в кучу вокруг центра (вдоль и поперёк пути)
+            if (zone.village) {
+                if (Math.random() < 0.3 || !villageCenter.set) {
+                    villageCenter.x = rand(20, 60);
+                    villageCenter.z = h.z - rand(0, 140);
+                    villageCenter.set = true;
+                }
+                h.x = THREE.MathUtils.clamp(villageCenter.x + rand(-24, 24), 12, 110);
+                h.z = villageCenter.z + rand(-55, 55);
+                h.rotY = rand(0, Math.PI * 2);
+            }
+            // дом не должен строиться внутри дерева: сдвигаем его дальше
+            // вдоль маршрута, пока пятно дома не выйдет из кроны
+            let guard = 0;
+            while (insideTree(h.x, h.z, Math.hypot(h.w, h.d) * 0.5 * 1.05 + 0.5) && guard++ < 10) {
+                h.z -= rand(15, 60);
+            }
+            // высота основания: если дом попал на холм — ставим на его
+            // поверхность (с небольшим заглублением, см. randomizeTree)
+            refreshBaseY(h);
+        }
+        function writeHouse(i) {
+            const h = houses[i];
+            if (h.active === false) {
+                // спрятанный дом: нулевой масштаб — невидим
+                _q.identity();
+                _p.set(h.x, 0.5, h.z);
+                _s.set(0, 0, 0);
+                _m.compose(_p, _q, _s);
+                houseBody.setMatrixAt(i, _m);
+                houseRoof.setMatrixAt(i, _m);
+                houseBody.instanceMatrix.needsUpdate = true;
+                houseRoof.instanceMatrix.needsUpdate = true;
+                return;
+            }
+            _q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), h.rotY);
+            // корпус
+            _p.set(h.x, h.baseY + h.h / 2, h.z);
+            _s.set(h.w, h.h, h.d);
+            _m.compose(_p, _q, _s);
+            houseBody.setMatrixAt(i, _m);
+            houseBody.setColorAt(i, _c.setHex(h.bodyColor));
+            // крыша: у 4-гранного конуса углы основания стоят на осях X/Z,
+            // а грани развёрнуты на 45° — доворачиваем крышу на 45° относительно
+            // корпуса, чтобы скаты были параллельны его сторонам
+            _q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), h.rotY + Math.PI / 4);
+            _p.set(h.x, h.baseY + h.h + h.roofH / 2, h.z);
+            _s.set(Math.max(h.w, h.d) * 1.05, h.roofH, Math.max(h.w, h.d) * 1.05);
+            _m.compose(_p, _q, _s);
+            houseRoof.setMatrixAt(i, _m);
+            houseRoof.setColorAt(i, _c.setHex(h.roofColor));
+            houseBody.instanceMatrix.needsUpdate = true;
+            houseRoof.instanceMatrix.needsUpdate = true;
+            if (houseBody.instanceColor) houseBody.instanceColor.needsUpdate = true;
+            if (houseRoof.instanceColor) houseRoof.instanceColor.needsUpdate = true;
+        }
+
+        // ============================================================
+        //  Холмы и горы: несколько форм (купол, плоское плато, конический пик),
+        //  у каждой — свой InstancedMesh; вершины сбиты псевдошумом, чтобы
+        //  силуэты не выглядели сферами. Цвет/размер/положение зависят от зоны:
+        //  зелёные холмы вдалеке в полях, сизые горы в зоне «горы».
+        // ============================================================
+        const BUMP_COUNT = 44;
+
+        // Детерминированный «шум» по позиции вершины — геометрия строится один раз
+        function hillNoise(x, y, z) {
+            return Math.sin(x * 5.1 + z * 2.3) * 0.5
+                 + Math.sin(y * 7.3 - x * 3.7) * 0.3
+                 + Math.sin(z * 9.1 + y * 4.9) * 0.2;
+        }
+
+        // Купол: полусфера с радиальным шумом (у самого края шума нет —
+        // низ остаётся ровным кругом, без щелей с землёй)
+        function makeDomeGeometry() {
+            const geo = new THREE.SphereGeometry(1, 20, 10, 0, Math.PI * 2, 0, Math.PI / 2);
+            const pos = geo.attributes.position;
+            const v = new THREE.Vector3();
+            for (let i = 0; i < pos.count; i++) {
+                v.fromBufferAttribute(pos, i);
+                const len = v.length() || 1;
+                v.multiplyScalar(1 + hillNoise(v.x, v.y, v.z) * 0.18 * (v.y / len));
+                v.y = Math.max(v.y, 0);
+                pos.setXYZ(i, v.x, v.y, v.z);
+            }
+            geo.computeVertexNormals();
+            return geo;
+        }
+
+        // Плоское плато: цилиндр с шумом по бокам, верх срезан
+        function makeMesaGeometry() {
+            const geo = new THREE.CylinderGeometry(0.55, 1, 1, 12, 3);
+            geo.translate(0, 0.5, 0);
+            const pos = geo.attributes.position;
+            const v = new THREE.Vector3();
+            for (let i = 0; i < pos.count; i++) {
+                v.fromBufferAttribute(pos, i);
+                const rad = Math.hypot(v.x, v.z);
+                if (rad > 1e-4) {
+                    // у основания шума нет, чтобы низ лежал на земле ровно
+                    const k = 1 + hillNoise(v.x, v.y * 2, v.z) * 0.16 * Math.min(1, v.y * 4);
+                    pos.setXYZ(i, v.x * k, v.y, v.z * k);
+                }
+            }
+            geo.computeVertexNormals();
+            return geo;
+        }
+
+        // Конический пик: конус с шумом по склонам (вершина не тронута)
+        function makePeakGeometry() {
+            const geo = new THREE.ConeGeometry(1, 1, 12, 4);
+            geo.translate(0, 0.5, 0);
+            const pos = geo.attributes.position;
+            const v = new THREE.Vector3();
+            for (let i = 0; i < pos.count; i++) {
+                v.fromBufferAttribute(pos, i);
+                const rad = Math.hypot(v.x, v.z);
+                if (rad > 1e-4) {
+                    const k = 1 + hillNoise(v.x * 1.3, v.y, v.z * 1.3) * 0.2 * (1 - v.y * 0.8);
+                    pos.setXYZ(i, v.x * k, v.y, v.z * k);
+                }
+            }
+            geo.computeVertexNormals();
+            return geo;
+        }
+
+        const BUMP_VARIANT_GEOS = [makeDomeGeometry(), makeMesaGeometry(), makePeakGeometry()];
+        const bumpMeshes = BUMP_VARIANT_GEOS.map((geo) => {
+            const mesh = new THREE.InstancedMesh(
+                geo,
+                new THREE.MeshLambertMaterial({ color: 0xffffff }),
+                BUMP_COUNT
+            );
+            scene.add(mesh);
+            return mesh;
+        });
+        const _axisY = new THREE.Vector3(0, 1, 0);
+
+        const HILL_COLORS = [0x4d6b38, 0x55743d, 0x48633a, 0x5d7a42];
+        const MOUNTAIN_COLORS = [0x6f7f96, 0x7d8ba0, 0x8b98ac, 0x66758c];
+        const bumps = [];
+        for (let i = 0; i < BUMP_COUNT; i++) bumps.push({});
+
+        function randomizeBump(b, initial) {
+            // зона: при старте — по «примерной» дальности видимости (x ещё неизвестен),
+            // иначе — текущая
+            const zone = initial
+                ? zoneAt(visibilityDistance(rand(20, 220), 60))
+                : zoneAt(traveled);
+            const isMountain = zone.bump === 'mountain';
+            if (isMountain) {
+                b.x = rand(260, 480);
+                b.r = rand(30, 85);
+                b.h = rand(20, 65);
+                b.color = pick(MOUNTAIN_COLORS);
+                // горы: в основном конические пики, иногда крупные куполы
+                b.variant = Math.random() < 0.7 ? 2 : 0;
+                b.stretch = rand(0.85, 1.4);
+            } else {
+                // холмы — вдалеке, за пределами деревень и полей у путей
+                b.x = rand(55, 190);
+                b.r = rand(12, 38);
+                b.h = rand(4, 13);
+                b.color = pick(HILL_COLORS);
+                // формы: купол (иногда вытянутый в гряду), плато, реже конус
+                const rr = Math.random();
+                b.variant = rr < 0.55 ? 0 : (rr < 0.82 ? 1 : 2);
+                b.stretch = b.variant === 0 ? rand(0.9, 2.6) : rand(0.85, 1.3);
+            }
+            b.rotY = rand(0, Math.PI * 2);
+            // ВАЖНО: после поворота rotY холм — это эллипс, и его максимальный
+            // горизонтальный радиус в любом направлении может достигать
+            // r * max(1, stretch) (плюс ~20% на вершинный шум). Без этой
+            // привязки «гряда», повёрнутая поперёк пути, накрывает рельсы
+            // и поезд «едет сквозь холм». Держим пятно холма не ближе 25 м к путям.
+            const footprint = b.r * Math.max(1, b.stretch) * 1.2;
+            b.x = Math.max(b.x, footprint + 25);
+            // рождение за границей сектора видимости окна (с запасом на радиус)
+            const zEdge = -(b.x * 1.1 + b.r * b.stretch + 40);
+            b.z = initial ? rand(zEdge, Z_MAX) : zEdge - rand(0, 60);
+            if (initial) {
+                b.active = Math.random() < zone.bumpP;
+            } else {
+                b.active = true;
+            }
+        }
+        function writeBump(i) {
+            const b = bumps[i];
+            for (let v = 0; v < bumpMeshes.length; v++) {
+                const mesh = bumpMeshes[v];
+                if (b.active !== false && v === b.variant) {
+                    _q.setFromAxisAngle(_axisY, b.rotY);
+                    _p.set(b.x, 0, b.z);
+                    _s.set(b.r, b.h, b.r * b.stretch);
+                    _m.compose(_p, _q, _s);
+                    mesh.setMatrixAt(i, _m);
+                    mesh.setColorAt(i, _c.setHex(b.color));
+                    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+                } else {
+                    // не тот вариант (или объект спрятан) — нулевой масштаб
+                    _q.identity();
+                    _p.set(b.x, 0, b.z);
+                    _s.set(0, 0, 0);
+                    _m.compose(_p, _q, _s);
+                    mesh.setMatrixAt(i, _m);
+                }
+                mesh.instanceMatrix.needsUpdate = true;
+            }
+        }
+
+        // ============================================================
+        //  Поверхность холмов: высота рельефа в точке (x, z).
+        //  Шум вершин в геометрии детерминированный (hillNoise), поэтому
+        //  форму поверхности можно вычислить точно: для каждой формы
+        //  итеративно решаем, на какой высоте срез эллипса (купол/плато/пик)
+        //  даёт нужное горизонтальное расстояние от центра холма в его
+        //  локальной системе (с учётом поворота rotY и масштаба r/stretch).
+        // ============================================================
+        function bumpSurfaceY(b, x, z) {
+            const dx = x - b.x, dz = z - b.z;
+            const cos = Math.cos(b.rotY), sin = Math.sin(b.rotY);
+            // в локальные координаты: снимаем поворот, делим на масштаб
+            const u = (dx * cos - dz * sin) / b.r;
+            const w = (dx * sin + dz * cos) / (b.r * b.stretch);
+            const rho2 = u * u + w * w;
+            if (rho2 > 1.44) return 0; // даже с шумом холм сюда не дотягивается
+            const rho = Math.sqrt(rho2);
+            const ux = rho > 1e-9 ? u / rho : 0;
+            const uz = rho > 1e-9 ? w / rho : 0;
+
+            // hr(y) — горизонтальный радиус поверхности на высоте y (локальные
+            // норм. координаты), height(y) — истинная высота этой точки.
+            // Формулы дословно повторяют вершинный шум геометрии (hillNoise).
+            // У купола y — параметр полусферы, истинная высота = y * R(n).
+            let hr, height;
+            if (b.variant === 0) {
+                const parts = (y) => {
+                    const s = Math.sqrt(Math.max(0, 1 - y * y));
+                    const R = 1 + hillNoise(ux * s, y, uz * s) * 0.18 * y;
+                    return [s * R, y * R];
+                };
+                hr = (y) => parts(y)[0];
+                height = (y) => parts(y)[1];
+            } else if (b.variant === 1) {
+                // плато: цилиндр 1 -> 0.55, боковой шум 16% (гаснет к основанию)
+                hr = (y) => {
+                    const rad0 = 1 - 0.45 * y;
+                    return rad0 * (1 + hillNoise(ux * rad0, 2 * y, uz * rad0) * 0.16 * Math.min(1, 4 * y));
+                };
+                height = (y) => y;
+            } else {
+                // конический пик: радиус 1 -> 0, шум по склонам 20%
+                hr = (y) => {
+                    const rad0 = 1 - y;
+                    return rad0 * (1 + hillNoise(ux * rad0 * 1.3, y, uz * rad0 * 1.3) * 0.2 * (1 - 0.8 * y));
+                };
+                height = (y) => y;
+            }
+
+            if (rho < 1e-9) return b.h * height(1); // центр: вершина/верх плато
+            // верхняя высота, на которой поверхность ещё накрывает точку:
+            // скан сверху вниз по плотной сетке + бисекция на границе. Сетка
+            // плотная, чтобы не пропустить узкие «шипы» вершинного шума.
+            const N = 512;
+            let i = N;
+            while (i > 0 && hr(i / N) < rho) i--;
+            if (i === 0 && hr(0) < rho) return 0; // холм сюда не дотягивается
+            if (i === N) return b.h * height(1);  // плоский верх плато
+            let lo = i / N, hi = (i + 1) / N;
+            for (let k = 0; k < 30; k++) {
+                const mid = (lo + hi) / 2;
+                if (hr(mid) >= rho) lo = mid; else hi = mid;
+            }
+            return b.h * height(lo);
+        }
+
+        // Высота рельефа в точке: земля (0) или поверхность самого высокого
+        // холма под точкой. Используется при посадке деревьев и домов, чтобы
+        // они не тонули в холмах, а стояли на их скатах и вершинах.
+        function groundYAt(x, z) {
+            let y = 0;
+            for (let i = 0; i < BUMP_COUNT; i++) {
+                const b = bumps[i];
+                if (b.active === false || b.r === undefined) continue;
+                const sy = bumpSurfaceY(b, x, z);
+                if (sy > y) y = sy;
+            }
+            return y;
+        }
+
+        // Высота основания объекта: поверхность холма под точкой (или земля).
+        // Небольшое заглубление (0.15 м) компенсирует «провисание» низкого
+        // полигонального меша между рёбрами.
+        function refreshBaseY(o) {
+            const gy = groundYAt(o.x, o.z);
+            o.baseY = gy > 0 ? gy - 0.15 : 0;
+        }
+
+        // Пересчёт оснований всех деревьев и домов. Вызывается, когда холм
+        // появился или исчез (или переехал): иначе объект мог остаться внутри
+        // холма (baseY = 0 под новым холмом) или повиснуть в воздухе (baseY
+        // со старого холма).
+        function refreshAllBases() {
+            for (let i = 0; i < TREE_COUNT; i++) refreshBaseY(trees[i]);
+            for (let i = 0; i < HOUSE_COUNT; i++) refreshBaseY(houses[i]);
+        }
+
+        // ============================================================
+        //  Горы (два дальних хребта массивов: изрезанные пики, широкие
+        //  куполы и вытянутые гряды — у каждого своя геометрия с вершинным
+        //  шумом, чтобы силуэты не были одинаковыми пирамидами)
+        // ============================================================
+        const mountainGroup = new THREE.Group();
+        scene.add(mountainGroup);
+
+        // Шум по позиции вершины с параметром зерна: другое зерно — другой силуэт
+        function mountainNoise(x, y, z, s) {
+            return Math.sin(x * 4.7 + s) * 0.45
+                 + Math.sin(y * 6.1 + z * 3.3 - s * 1.7) * 0.35
+                 + Math.sin(z * 8.3 - x * 2.9 + s * 0.6) * 0.2;
+        }
+
+        // Геометрия массива: kind 'peak' — изрезанный пик (конус),
+        // 'dome' — широкий массив (шумная полусфера; вытянутость в гряду
+        // задаётся масштабом). Основание всегда лежит на земле ровно.
+        // Профиль склона вогнутый: основание пологое, крутизна постепенно
+        // нарастает к вершине (высота remap-ится в степень y^flare, flare > 1).
+        function makeMountainGeometry(kind, seed) {
+            let geo;
+            if (kind === 'peak') {
+                geo = new THREE.ConeGeometry(1, 1, 9, 4);
+                geo.translate(0, 0.5, 0);
+            } else {
+                geo = new THREE.SphereGeometry(1, 16, 9, 0, Math.PI * 2, 0, Math.PI / 2);
+            }
+            const pos = geo.attributes.position;
+            const v = new THREE.Vector3();
+            // exponent varies slightly per mountain so silhouettes differ
+            const flare = 1.9 + ((seed * 7.13) % 1) * 0.9;
+            for (let i = 0; i < pos.count; i++) {
+                v.fromBufferAttribute(pos, i);
+                if (kind === 'peak') {
+                    const rad = Math.hypot(v.x, v.z);
+                    if (rad > 1e-4) {
+                        // шум по склонам: не трогаем основание и макушку
+                        const k = 1 + mountainNoise(v.x, v.y, v.z, seed) * 0.3
+                            * Math.min(1, v.y * 5) * (1 - v.y * 0.7);
+                        pos.setXYZ(i, v.x * k, Math.pow(v.y, flare), v.z * k);
+                    }
+                } else {
+                    const len = v.length() || 1;
+                    // шум по склонам, край у земли не сдвигаем — без щелей
+                    const k = 1 + mountainNoise(v.x, v.y, v.z, seed) * 0.22 * (v.y / len);
+                    v.multiplyScalar(k);
+                    v.y = Math.max(v.y, 0);
+                    pos.setXYZ(i, v.x, Math.pow(v.y, flare), v.z);
+                }
+            }
+            geo.computeVertexNormals();
+            return geo;
+        }
+
+        const MOUNTAIN_ROWS = [
+            { x: 450, count: 12, color: 0x6f7f96, hMin: 35, hMax: 80, rMin: 55, rMax: 120 },
+            { x: 700, count: 14, color: 0x8b98ac, hMin: 55, hMax: 120, rMin: 80, rMax: 170 },
+        ];
+        // веса типов: половина — пики, треть — массивы, остальное — гряды
+        const MOUNTAIN_KINDS = ['peak', 'peak', 'peak', 'dome', 'dome', 'ridge'];
+        const mountains = [];
+        for (const row of MOUNTAIN_ROWS) {
+            for (let i = 0; i < row.count; i++) {
+                const kind = pick(MOUNTAIN_KINDS);
+                const geo = makeMountainGeometry(kind, rand(0, 100));
+                // лёгкий разброс яркости — массивы в хребте не сливаются
+                const mat = new THREE.MeshLambertMaterial({
+                    color: new THREE.Color(row.color).multiplyScalar(rand(0.88, 1.12)),
+                });
+                const mesh = new THREE.Mesh(geo, mat);
+                mesh.rotation.y = rand(0, Math.PI * 2);
+                const m = {
+                    mesh, row,
+                    h: rand(row.hMin, row.hMax),
+                    r: rand(row.rMin, row.rMax),
+                    // гряды сильно вытянуты вдоль пути, остальные — слегка
+                    stretch: kind === 'ridge' ? rand(1.7, 2.8) : rand(0.85, 1.25),
+                };
+                randomizeMountain(m, true);
+                mountains.push(m);
+                mountainGroup.add(mesh);
+            }
+        }
+        function randomizeMountain(m, initial) {
+            m.x = m.row.x + rand(-40, 40);
+            // гряды вытянуты и поворачиваются на случайный угол: максимальный
+            // горизонтальный радиус массива — r * max(1, stretch) * ~1.3 (шум).
+            // Отодвигаем хребет, чтобы он не доставал до путей.
+            const footprint = m.r * Math.max(1, m.stretch) * 1.3;
+            m.x = Math.max(m.x, footprint + 25);
+            // рождение за границей сектора видимости окна с учётом габаритов массива
+            const zEdge = -(m.x * 1.1 + m.r * Math.max(1, m.stretch) + 40);
+            m.z = initial ? rand(zEdge, Z_RANGE * 1.2) : zEdge - rand(0, 80);
+            m.mesh.scale.set(m.r, m.h, m.r * m.stretch);
+            m.mesh.position.set(m.x, 0, m.z);
+        }
+
+        // ============================================================
+        //  Линии электропередачи (секции с опорами и проводами)
+        // ============================================================
+        const POLE_SPACING = 55;
+        const POLE_SECTIONS = Math.ceil((Z_RANGE + 120) / POLE_SPACING); // секций на весь маршрут
+        const poleSections = [];
+
+        const poleMat = new THREE.MeshLambertMaterial({ color: 0x4a4f55 });
+        const wireMat = new THREE.LineBasicMaterial({ color: 0x22262a });
+
+        function buildPoleSection() {
+            const g = new THREE.Group();
+
+            // опора
+            const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.15, 6.6, 6), poleMat);
+            pole.position.set(7, 3.3, 0);
+            g.add(pole);
+
+            // траверсы
+            const arm1 = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.09, 0.09), poleMat);
+            arm1.position.set(7, 6.1, 0);
+            const arm2 = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.09, 0.09), poleMat);
+            arm2.position.set(7, 5.5, 0);
+            g.add(arm1, arm2);
+
+            // провода: несущий (с провисом) + контактный
+            function sagLine(y0, y1, sag, zA, zB) {
+                const pts = [];
+                const N = 10;
+                for (let k = 0; k <= N; k++) {
+                    const t = k / N;
+                    const y = y0 + (y1 - y0) * t - sag * 4 * t * (1 - t);
+                    pts.push(new THREE.Vector3(7, y, zA + (zB - zA) * t));
+                }
+                const geo = new THREE.BufferGeometry().setFromPoints(pts);
+                g.add(new THREE.Line(geo, wireMat));
+            }
+            sagLine(6.3, 6.3, 0.55, 0, POLE_SPACING);       // несущий
+            sagLine(5.75, 5.75, 0.12, 0, POLE_SPACING);     // контактный
+
+            return g;
+        }
+
+        for (let i = 0; i < POLE_SECTIONS; i++) {
+            const sec = buildPoleSection();
+            sec.position.z = Z_MIN + i * POLE_SPACING;
+            scene.add(sec);
+            poleSections.push(sec);
+        }
+
+        // ============================================================
+        //  Салон электрички и окно
+        // ============================================================
+        const interior = new THREE.Group();
+        scene.add(interior);
+
+        const wallMat   = new THREE.MeshLambertMaterial({ color: 0x767b84 });
+        const floorMat  = new THREE.MeshLambertMaterial({ color: 0x43454b });
+        const ceilMat   = new THREE.MeshLambertMaterial({ color: 0x9aa0a8 });
+        const frameMat  = new THREE.MeshLambertMaterial({ color: 0x2c3036 });
+        const tableMat  = new THREE.MeshLambertMaterial({ color: 0x5a4632 });
+
+        // Ось X — в сторону окна, окно на стене x = 1.2
+        const WALL_X = 1.2;
+        const WIN = { z0: -0.68, z1: 0.68, y0: 1.35, y1: 2.25 }; // проём окна
+
+        function wallBox(w, h, d, x, y, z, mat) {
+            const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+            mesh.position.set(x, y, z);
+            interior.add(mesh);
+            return mesh;
+        }
+
+        // Стена с окном: 4 куска вокруг проёма
+        wallBox(0.06, 1.5, WIN.z0 + 2.4, WALL_X, 1.65, (-2.4 + WIN.z0) / 2, wallMat);          // левее окна
+        wallBox(0.06, 1.5, 2.4 - WIN.z1, WALL_X, 1.65, (WIN.z1 + 2.4) / 2, wallMat);           // правее окна
+        wallBox(0.06, WIN.y0 - 0.9, WIN.z1 - WIN.z0, WALL_X, (0.9 + WIN.y0) / 2, 0, wallMat);  // под окном
+        wallBox(0.06, 2.4 - WIN.y1, WIN.z1 - WIN.z0, WALL_X, (WIN.y1 + 2.4) / 2, 0, wallMat);  // над окном
+
+        // Рамы окна.
+        // Важно: рама стоит целиком ПЕРЕД внутренней гранью стены (x < 1.17) и её
+        // бруски соприкасаются только кромками, без совпадения плоскостями —
+        // иначе на стыках возникает z-fighting и рама мерцает/дрожит.
+        const fw = 0.05;                      // толщина бруска в плоскости окна
+        const fd = 0.05;                      // глубина бруска (вдоль X)
+        const FX = WALL_X - 0.056;            // центр бруска: грани 1.119..1.169, зазор от стены 1 мм
+        wallBox(fd, WIN.y1 - WIN.y0, fw, FX, (WIN.y0 + WIN.y1) / 2, WIN.z0 - fw / 2, frameMat);
+        wallBox(fd, WIN.y1 - WIN.y0, fw, FX, (WIN.y0 + WIN.y1) / 2, WIN.z1 + fw / 2, frameMat);
+        wallBox(fd, fw, WIN.z1 - WIN.z0, FX, WIN.y0 - fw / 2, 0, frameMat);
+        wallBox(fd, fw, WIN.z1 - WIN.z0, FX, WIN.y1 + fw / 2, 0, frameMat);
+
+        // Подоконник (верх чуть ниже рамы, чтобы плоскости не совпадали)
+        wallBox(0.16, 0.05, WIN.z1 - WIN.z0 + 0.3, WALL_X - 0.111, WIN.y0 - 0.055, 0, frameMat);
+
+        // Стекло
+        const glass = new THREE.Mesh(
+            new THREE.PlaneGeometry(WIN.z1 - WIN.z0, WIN.y1 - WIN.y0),
+            new THREE.MeshPhysicalMaterial({
+                color: 0xd7e6ef, transparent: true, opacity: 0.1,
+                roughness: 0.04, metalness: 0, side: THREE.DoubleSide,
+            })
+        );
+        glass.rotation.y = -Math.PI / 2;
+        glass.position.set(WALL_X - 0.03, (WIN.y0 + WIN.y1) / 2, 0);
+        interior.add(glass);
+
+        // Пол, потолок, остальные стены (чтобы внутрь не попадало небо)
+        const floor = wallBox(2.4, 0.06, 4.8, 0, 0.87, 0, floorMat);
+        wallBox(2.4, 0.06, 4.8, 0, 2.43, 0, ceilMat);
+        wallBox(0.06, 1.56, 4.8, -1.2, 1.65, 0, wallMat);   // стена напротив
+        wallBox(2.4, 1.56, 0.06, 0, 1.65, -2.4, wallMat);   // торец вагона
+        wallBox(2.4, 1.56, 0.06, 0, 1.65, 2.4, wallMat);    // торец вагона
+
+        // Откидной столик под окном
+        wallBox(0.28, 0.035, 0.8, WALL_X - 0.14, WIN.y0 + 0.02, 0, tableMat);
+
+        // Потолочная лампа
+        const lampGeo = new THREE.BoxGeometry(0.5, 0.03, 0.14);
+        const lampMat = new THREE.MeshBasicMaterial({ color: 0xfff6e0 });
+        const lamp = new THREE.Mesh(lampGeo, lampMat);
+        lamp.position.set(0, 2.4, 0);
+        interior.add(lamp);
+        const lampLight = new THREE.PointLight(0xffe9c4, 0.7, 5, 1.6);
+        lampLight.position.set(0, 2.3, 0);
+        interior.add(lampLight);
+
+        // ============================================================
+        //  Инициализация и переработка объектов
+        // ============================================================
+        // initial = true — стартовая «прокрутка»: объекты сразу распределены по
+        // всему маршруту, поэтому окно не пустое в первые секунды
+        // порядок раздачи важен: сначала холмы (рельеф), затем дома и
+        // деревья — они получают высоту основания на уже расставленных
+        // холмах и сразу обходят уже стоящие дома
+        fields.forEach((f, i) => { randomizeField(f, true); writeField(i); });
+        bumps.forEach((b, i) => { randomizeBump(b, true); writeBump(i); });
+        houses.forEach((h, i) => { randomizeHouse(h, true); writeHouse(i); });
+        trees.forEach((t, i) => { randomizeTree(t, true); writeTree(i); });
+
+        // ============================================================
+        //  Мышь — лёгкий поворот головы
+        // ============================================================
+        let mouseX = 0, mouseY = 0;
+        let lookYaw = 0, lookPitch = 0;
+        window.addEventListener('mousemove', (e) => {
+            mouseX = (e.clientX / window.innerWidth) * 2 - 1;
+            mouseY = (e.clientY / window.innerHeight) * 2 - 1;
+        });
+
+        // ============================================================
+        //  Звук: стук стыков рельсов + гул катания (Web Audio API, синтез)
+        // ============================================================
+        const RAIL_LENGTH = 25; // стандартная длина рельса, м — стыки каждые 25 м
+
+        function initTrainAudio() {
+            const ctx = new (window.AudioContext || window.webkitAudioContext)();
+            if (ctx.state === 'suspended') ctx.resume();
+
+            const master = ctx.createGain();
+            master.gain.value = 0.9;
+            master.connect(ctx.destination);
+
+            // белый шум (1 сек) — для щелчков
+            const noiseBuf = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
+            const nd = noiseBuf.getChannelData(0);
+            for (let i = 0; i < nd.length; i++) nd[i] = Math.random() * 2 - 1;
+
+            // «brown noise» (2 сек) — для гула катания
+            const rumbleBuf = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
+            const rd = rumbleBuf.getChannelData(0);
+            let last = 0;
+            for (let i = 0; i < rd.length; i++) {
+                last = (last + 0.02 * (Math.random() * 2 - 1)) / 1.02;
+                rd[i] = last * 3.5;
+            }
+            const rumble = ctx.createBufferSource();
+            rumble.buffer = rumbleBuf;
+            rumble.loop = true;
+            const rumbleLp = ctx.createBiquadFilter();
+            rumbleLp.type = 'lowpass';
+            rumbleLp.frequency.value = 150;
+            const rumbleGain = ctx.createGain();
+            rumbleGain.gain.value = 0.25;
+            rumble.connect(rumbleLp).connect(rumbleGain).connect(master);
+            rumble.start();
+
+            // один удар колеса о стык: шумовой щелчок + низкий «бум»
+            function clack(when, amp, pitch) {
+                // металлический щелчок
+                const src = ctx.createBufferSource();
+                src.buffer = noiseBuf;
+                const bp = ctx.createBiquadFilter();
+                bp.type = 'bandpass';
+                bp.frequency.value = rand(550, 950) * pitch;
+                bp.Q.value = 1.1;
+                const g = ctx.createGain();
+                g.gain.setValueAtTime(amp, when);
+                g.gain.exponentialRampToValueAtTime(0.001, when + 0.06);
+                src.connect(bp).connect(g).connect(master);
+                src.start(when, rand(0, 0.5));
+                src.stop(when + 0.08);
+                // низкий ударный тон
+                const osc = ctx.createOscillator();
+                osc.type = 'sine';
+                osc.frequency.setValueAtTime(rand(85, 105) * pitch, when);
+                osc.frequency.exponentialRampToValueAtTime(45, when + 0.09);
+                const og = ctx.createGain();
+                og.gain.setValueAtTime(amp * 0.9, when);
+                og.gain.exponentialRampToValueAtTime(0.001, when + 0.12);
+                osc.connect(og).connect(master);
+                osc.start(when);
+                osc.stop(when + 0.15);
+            }
+
+            // пара ударов «та-та» — колесо каждой стороны пути
+            function taTa(when, amp) {
+                clack(when, amp, 1);
+                clack(when + 0.085, amp * 0.65, 1.05);
+            }
+
+            // Планировщик: «та-та —пауза— та-та —пауза-пауза— та-та —пауза— та-та …»
+            // (паузы чередуются: короткая, длинная, короткая, длинная, …).
+            // Цикл фиксирован, поэтому ритм не дрейфует и группы не накладываются.
+            const PULSE = (RAIL_LENGTH / SPEED) / 2; // единица паузы, ~0.45 с
+            const PATTERN = [1, 2];                  // чередование пауз
+            let patternIdx = 0;
+            let nextJoint = ctx.currentTime + 0.3;
+            function schedule() {
+                // если контекст был приостановлен (автозапуск заблокирован) —
+                // не догонять пропущенное, а синхронизироваться заново
+                if (nextJoint < ctx.currentTime) nextJoint = ctx.currentTime + 0.2;
+                const horizon = ctx.currentTime + 2.0; // запас на самую длинную паузу
+                while (nextJoint < horizon) {
+                    taTa(nextJoint + rand(-0.015, 0.015), 0.26);
+                    nextJoint += PULSE * PATTERN[patternIdx] + rand(-0.02, 0.02);
+                    patternIdx = (patternIdx + 1) % PATTERN.length;
+                }
+                setTimeout(schedule, 250);
+            }
+            schedule();
+            return ctx;
+        }
+
+        // Пробуем включить звук сразу при загрузке и периодически повторяем
+        // попытку: если браузер разрешит автозапуск сам (например, после
+        // получения фоном окна или по настройкам сайта) — звук зазвучит без
+        // каких-либо действий. Если политика автозапуска требует жест —
+        // звук включится при первом же действии (клик/клавиша/касание).
+        let trainAudioStarted = false;
+        let trainAudioCtx = null;
+        function startTrainAudio() {
+            if (trainAudioStarted || trainAudioCtx) return;
+            const ctx = initTrainAudio();
+            trainAudioCtx = ctx;
+
+            const GESTURES = ['pointerdown', 'mousedown', 'touchstart', 'keydown', 'wheel'];
+            const stopTrying = () => {
+                trainAudioStarted = true;
+                clearInterval(pollTimer);
+                for (const ev of TRIGGERS) window.removeEventListener(ev, tryRun, true);
+            };
+            const tryRun = () => {
+                if (trainAudioStarted) return;
+                ctx.resume().then(() => {
+                    if (ctx.state === 'running') stopTrying();
+                }).catch(() => {});
+            };
+            const TRIGGERS = GESTURES.concat(['focus', 'visibilitychange']);
+
+            // постоянные повторные попытки — как только браузер разрешит,
+            // звук начнёт играть без клика
+            const pollTimer = setInterval(tryRun, 400);
+            for (const ev of TRIGGERS) window.addEventListener(ev, tryRun, true);
+            tryRun();
+        }
+        // сразу; плюс дублирующий вызов после загрузки страницы
+        startTrainAudio();
+        window.addEventListener('load', startTrainAudio);
+
+        // ============================================================
+        //  Анимация
+        // ============================================================
+        const clock = new THREE.Clock();
+        const BASE_LOOK = new THREE.Vector3(1.6, 1.82, 0.1);
+
+        function animate() {
+            requestAnimationFrame(animate);
+            const dt = Math.min(clock.getDelta(), 0.05);
+            const t = clock.elapsedTime;
+
+            // --- движение мира (поезд едет в -Z, мир тянется в +Z) ---
+            const dz = SPEED * dt;
+            traveled += dz;
+
+            const curZone = zoneAt(traveled);
+
+            for (let i = 0; i < FIELD_COUNT; i++) {
+                const f = fields[i];
+                if (f.active === false) {
+                    // спрятанное поле ждёт «своей» зоны
+                    if (Math.random() < curZone.fieldP * 8 * dt) {
+                        randomizeField(f);
+                        f.z -= rand(40, 300); // растянуть появление по глубине
+                    }
+                    continue;
+                }
+                f.z += dz;
+                if (f.z > Z_MAX) {
+                    if (Math.random() < curZone.fieldP) randomizeField(f);
+                    else f.active = false;
+                }
+                writeField(i);
+            }
+            for (let i = 0; i < TREE_COUNT; i++) {
+                const tr = trees[i];
+                if (tr.active === false) {
+                    // спрятанное дерево ждёт «своей» зоны; когда приходит лес —
+                    // появляется вдали и въезжает в кадр краем окна
+                    if (Math.random() < curZone.treeP * 20 * dt) {
+                        randomizeTree(tr);
+                        tr.z -= rand(40, 300); // растянуть появление по глубине
+                        refreshBaseY(tr); // точку сдвинули — высота основания устарела
+                        tr.active = true;
+                    }
+                    continue;
+                }
+                tr.z += dz;
+                if (tr.z > Z_MAX) {
+                    if (Math.random() < curZone.treeP) randomizeTree(tr);
+                    else tr.active = false;
+                }
+                writeTree(i);
+            }
+            for (let i = 0; i < HOUSE_COUNT; i++) {
+                const h = houses[i];
+                if (h.active === false) {
+                    if (Math.random() < curZone.houseP * 8 * dt) {
+                        randomizeHouse(h);
+                        h.z -= rand(40, 200); // растянуть появление по глубине
+                        refreshBaseY(h); // точку сдвинули — высота основания устарела
+                        h.active = true;
+                    }
+                    continue;
+                }
+                h.z += dz;
+                if (h.z > Z_MAX) {
+                    if (Math.random() < curZone.houseP) randomizeHouse(h);
+                    else h.active = false;
+                }
+                writeHouse(i);
+            }
+            for (let i = 0; i < BUMP_COUNT; i++) {
+                const b = bumps[i];
+                if (b.active === false) {
+                    if (curZone.bump && Math.random() < curZone.bumpP * 10 * dt) {
+                        randomizeBump(b);
+                        b.z -= rand(40, 300); // растянуть появление по глубине
+                        refreshAllBases(); // холм мог появиться под деревьями/домами
+                    }
+                    continue;
+                }
+                b.z += dz;
+                if (b.z > Z_MAX) {
+                    if (curZone.bump && Math.random() < curZone.bumpP) randomizeBump(b);
+                    else b.active = false;
+                    refreshAllBases(); // холм переехал или исчез — пересчитать основания
+                }
+                writeBump(i);
+            }
+            for (const m of mountains) {
+                m.z += dz;
+                if (m.z > Z_RANGE * 1.2) randomizeMountain(m);
+                m.mesh.position.z = m.z;
+            }
+            for (const sec of poleSections) {
+                sec.position.z += dz;
+                if (sec.position.z > Z_MAX + POLE_SPACING) sec.position.z -= POLE_SECTIONS * POLE_SPACING;
+            }
+
+            // --- лёгкая тряска вагона ---
+            camera.position.x = CAM_BASE.x + Math.sin(t * 11.3) * 0.0035 + Math.sin(t * 5.1) * 0.002;
+            camera.position.y = CAM_BASE.y + Math.sin(t * 13.7) * 0.0045 + Math.sin(t * 6.3) * 0.003;
+            camera.position.z = CAM_BASE.z + Math.sin(t * 9.1) * 0.002;
+
+            // --- поворот головы к курсору (плавно) ---
+            lookYaw += ((-mouseX * 0.22) - lookYaw) * Math.min(1, dt * 4);
+            lookPitch += ((-mouseY * 0.1) - lookPitch) * Math.min(1, dt * 4);
+
+            camera.lookAt(BASE_LOOK.x, BASE_LOOK.y, BASE_LOOK.z);
+            camera.rotateY(lookYaw);
+            camera.rotateX(lookPitch);
+            camera.rotateZ(Math.sin(t * 8.7) * 0.0022 + Math.sin(t * 4.9) * 0.0015);
+
+            renderer.render(scene, camera);
+        }
+        animate();
+    })();
+    </script>
+</body>
+</html>

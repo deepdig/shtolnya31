@@ -13,12 +13,19 @@
         #hint { position: absolute; top: 55%; left: 50%; transform: translateX(-50%); color: #ffff66; text-shadow: 1px 1px 4px black; font-weight: bold; font-size: 18px; pointer-events: none; display: none; white-space: nowrap; }
         #summitNotification { position: absolute; top: 28%; left: 50%; transform: translate(-50%, -50%) scale(0.9); color: #fff; background: rgba(0,0,0,0.1); padding: 22px 46px; border-radius: 14px; border: 2px solid #ffd700; font-size: 28px; font-weight: bold; text-shadow: 2px 2px 6px black; box-shadow: 0 0 30px rgba(255, 215, 0, 0.55); white-space: nowrap; opacity: 0; pointer-events: none; transition: opacity 0.8s ease, transform 0.8s ease; z-index: 100; }
         #summitNotification.show { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+        #stationNotification { position: absolute; top: 40%; left: 50%; transform: translate(-50%, -50%) scale(0.9); color: #fff; background: rgba(0,0,0,0.1); padding: 22px 46px; border-radius: 14px; border: 2px solid #7ec8ff; font-size: 28px; font-weight: bold; text-shadow: 2px 2px 6px black; box-shadow: 0 0 30px rgba(126, 200, 255, 0.55); white-space: nowrap; opacity: 0; pointer-events: none; transition: opacity 0.8s ease, transform 0.8s ease; z-index: 100; }
+        #stationNotification.show { opacity: 1; transform: translate(-50%, -50%) scale(1); }
         #loading { position: absolute; top: 10%; left: 50%; transform: translate(-50%, -50%); color: white; font-size: 24px; z-index: 20; }
         #renderPanel { position: absolute; left: 16px; bottom: 16px; z-index: 30; width: 230px; padding: 12px 14px; border-radius: 10px; background: rgba(18,24,22,0.72); color: #eef2f0; font-size: 12px; line-height: 1.45; backdrop-filter: blur(6px); user-select: none; -webkit-user-select: none; }
         #renderPanel .rp-row { display: block; margin: 0 0 8px 0; }
         #renderPanel .rp-row:last-child { margin-bottom: 0; }
         #renderPanel .rp-label { display: flex; justify-content: space-between; margin-bottom: 3px; color: #cfd8d4; }
         #renderPanel input[type="range"] { width: 100%; cursor: pointer; }
+        #mapPanel { position: absolute; right: 16px; bottom: 16px; z-index: 30; padding: 10px 12px 8px; border-radius: 10px; background: rgba(18,24,22,0.72); color: #eef2f0; font-size: 12px; backdrop-filter: blur(6px); user-select: none; -webkit-user-select: none; pointer-events: none; }
+        #mapPanel .mp-title { font-size: 11px; letter-spacing: 1.5px; text-transform: uppercase; text-align: center; color: #cfd8d4; margin-bottom: 6px; }
+        #minimap { display: block; width: 200px; height: 200px; border-radius: 6px; background: #0b100e; border: 1px solid rgba(120,150,130,0.3); }
+        #mapLegend { display: flex; justify-content: space-between; margin-top: 6px; font-size: 10px; color: #aebbb4; }
+        #mapLegend .sw { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 4px; vertical-align: middle; }
     </style>
 </head>
 <body>
@@ -36,7 +43,7 @@
         <div id="heading">Направление: <span id="headingDir">N</span></div>
         <div>Руда: <span id="oreTotal">0</span></div>
     </div>
-    <div id="renderPanel" >
+    <div id="renderPanel" style="display: none;">
         <label class="rp-row">
             <span class="rp-label">Плотность тумана <span id="fogDensityVal">0.003</span></span>
             <input id="fogDensityRange" type="range" min="0.00002" max="0.01" step="0.00001" value="0.003">
@@ -54,9 +61,20 @@
             <input id="bareRange" type="range" min="0" max="100" step="1" value="0">
         </label>
     </div>
+    <div id="mapPanel">
+        <div class="mp-title">Карта</div>
+        <canvas id="minimap" width="200" height="200"></canvas>
+        <div id="mapLegend">
+            <span><i class="sw" style="background:#ffd76a"></i>вы</span>
+            <span><i class="sw" style="background:#ffb84d"></i>штольня</span>
+            <span><i class="sw" style="background:#e05540"></i>провал</span>
+            <span><i class="sw" style="background:#6fb7ff"></i>станция</span>
+        </div>
+    </div>
     <div id="crosshair"></div>
     <div id="hint">Нажмите, чтобы войти в штольню</div>
     <div id="summitNotification">Вы достигли вершины горы</div>
+    <div id="stationNotification">Следуйте на железнодорожную станцию</div>
 
     <!-- Локальные библиотеки three.js r187 (глобальная сборка, работает по file://) -->
     <script src="data/threejs/187/build/three.global.js"></script>
@@ -317,6 +335,30 @@ function heightPixelValue(idx) {
     return terrainHeightData[idx] / 255;
 }
 
+// Вершина горы — самая высокая точка карты высот, а не центр мира.
+let summitX = 0;
+let summitZ = 0;
+let summitHeightM = MIN_HEIGHT_M + HEIGHT_RANGE_M;
+
+function findSummit() {
+    if (!terrainHeightData) return;
+    let best = -Infinity;
+    let bestIdx = 0;
+    for (let i = 0; i < SEGMENTS * SEGMENTS; i++) {
+        const v = heightPixelValue(i * 4);
+        if (v > best) {
+            best = v;
+            bestIdx = i;
+        }
+    }
+    const ix = bestIdx % SEGMENTS;
+    const iz = Math.floor(bestIdx / SEGMENTS);
+    summitX = (ix / (SEGMENTS - 1) - 0.5) * TERRAIN_SIZE_M;
+    summitZ = (iz / (SEGMENTS - 1) - 0.5) * TERRAIN_SIZE_M;
+    summitHeightM = MIN_HEIGHT_M + best * HEIGHT_RANGE_M;
+    console.log(`[Вершина] x=${summitX.toFixed(0)} м, z=${summitZ.toFixed(0)} м, высота ${summitHeightM.toFixed(0)} м`);
+}
+
 function getActualTerrainHeight(x, z) {
     if (!terrainHeightData) return MIN_HEIGHT_M;
 
@@ -384,6 +426,7 @@ function loadHeightmap() {
 
         try {
             terrainHeightData = ctx.getImageData(0, 0, SEGMENTS, SEGMENTS).data;
+            findSummit();
             buildTerrain();
             loadMapObjects();
         } catch (e) {
@@ -403,6 +446,7 @@ function handleHeightmapError() {
         terrainHeightData[i * 4 + 2] = 128;
         terrainHeightData[i * 4 + 3] = 255;
     }
+    findSummit();
     buildTerrain();
     loadMapObjects();
 }
@@ -450,6 +494,40 @@ function buildTerrain() {
     applyHeightFog(terrainMaterial);
     applyRoadPaint(terrainMaterial);
     applyTerrainDetail(terrainMaterial);
+    applyPitHoles(terrainMaterial);
+}
+
+// ============================================================
+// 2c. ПРОВАЛЫ (ВЕРТИКАЛЬНЫЕ ШАХТЫ)
+// ============================================================
+// Дыра в ландшафте вырезается в шейдере (discard по мировым XZ), поэтому
+// не зависит от сетки 17.6 м. Сам ствол и ограждение строит createPit().
+const PIT_HOLE_R  = 6.5; // радиус дыры в ландшафте, м
+const PIT_FENCE_R = 9.2; // радиус ограждения из столбов, м
+const PIT_MAX     = 16;
+
+const pitUniforms = {
+    uPitHoles: { value: Array.from({ length: PIT_MAX }, () => new THREE.Vector4(0, 0, 0, 0)) },
+    uPitCount: { value: 0 }
+};
+
+function applyPitHoles(material) {
+    const prevCompile = material.onBeforeCompile;
+    material.onBeforeCompile = (shader, rendererRef) => {
+        if (prevCompile) prevCompile(shader, rendererRef);
+        Object.assign(shader.uniforms, pitUniforms);
+        shader.fragmentShader = shader.fragmentShader
+            .replace('#include <common>', `#include <common>
+            uniform vec4 uPitHoles[${PIT_MAX}];
+            uniform int uPitCount;`)
+            .replace('#include <color_fragment>', `#include <color_fragment>
+            for (int pitI = 0; pitI < ${PIT_MAX}; pitI++) {
+                if (pitI >= uPitCount) break;
+                vec2 pitD = vRoadXZ - uPitHoles[pitI].xy;
+                if (dot(pitD, pitD) < uPitHoles[pitI].z * uPitHoles[pitI].z) discard;
+            }`);
+    };
+    material.needsUpdate = true;
 }
 
 // ============================================================
@@ -638,8 +716,11 @@ const concreteTex = createCanvasTexture((ctx, w, h) => {
 }, 256, 256);
 
 const concreteMat     = new THREE.MeshStandardMaterial({ map: concreteTex, bumpMap: concreteTex, bumpScale: 0.1, roughness: 0.9, flatShading: true, emissive: new THREE.Color(0x222222), emissiveIntensity: 1.0 });
-const darkInteriorMat = new THREE.MeshBasicMaterial({ color: 0x4a4a4a });
+// Бетон для внутренних стенок туннелей: видны с обратной стороны
+const concreteMatDouble = new THREE.MeshStandardMaterial({ map: concreteTex, bumpMap: concreteTex, bumpScale: 0.1, roughness: 0.9, side: THREE.DoubleSide, emissive: new THREE.Color(0x222222), emissiveIntensity: 1.0 });
+const darkInteriorMat = new THREE.MeshBasicMaterial({ color: 0x4a4a4a, side: THREE.DoubleSide });
 const rustyDoorMat    = new THREE.MeshStandardMaterial({ color: 0x5c3a21, roughness: 0.8, metalness: 0.6 });
+const rustyGrilleMat  = new THREE.MeshStandardMaterial({ color: 0x6b3f22, roughness: 0.9, metalness: 0.5 });
 // Кора бука — процедурная текстура (порт из temp/forest.html)
 function createBarkTexture() {
     const c = document.createElement('canvas');
@@ -1023,7 +1104,9 @@ function ruinPiecesPx(r) {
     return pieces;
 }
 //===== END/==== Руины: раскладка фрагментов ==============================
-const pillarGeo    = new THREE.BoxGeometry(2, 4, 2.5);
+// Колонна классической штольни: верх на высоте 4 м, низ уходит на 8 м в грунт,
+// чтобы на крутых склонах опора не висела над землёй
+const pillarGeo    = new THREE.BoxGeometry(2, 12, 2.5);
 const lintelGeo    = new THREE.BoxGeometry(9, 1.8, 3);
 const interiorGeo  = new THREE.BoxGeometry(5, 4, 8);
 const doorGeo      = new THREE.BoxGeometry(4, 4, 0.15);
@@ -1094,8 +1177,10 @@ function applyHeightFog(material) {
 applyHeightFog(treeMat);
 applyHeightFog(trunkMat);
 applyHeightFog(concreteMat);
+applyHeightFog(concreteMatDouble);
 applyHeightFog(ruinMat);
 applyHeightFog(rustyDoorMat);
+applyHeightFog(rustyGrilleMat);
 
 // ============================================================
 // 5. ДРЕЙФУЮЩИЕ КЛУБЫ ТУМАНА
@@ -1378,6 +1463,18 @@ const MINE_PAGE_URL = 'data/shtolnya31.html';
 const RETURN_STATE_KEY = 'beshtau_return_state_v1';
 
 const allAditPoints = []; // Координаты всех штолен в 3D-мире
+const allPitPoints = [];  // Координаты всех вертикальных шахт (провалов)
+
+// Проверка: не попадает ли точка в зону ограждения шахты
+function isNearPit(x, z, minDistance = 16.0) {
+    const minDistSq = minDistance * minDistance;
+    for (let i = 0; i < allPitPoints.length; i++) {
+        const dx = x - allPitPoints[i].x;
+        const dz = z - allPitPoints[i].z;
+        if (dx * dx + dz * dz < minDistSq) return true;
+    }
+    return false;
+}
 
 // Проверка: не попадает ли дерево в зону перед входом в штольню (радиус 12 м)
 function isNearAdit(x, z, minDistance = 12.0) {
@@ -1415,7 +1512,67 @@ function getDownhillAngle(x, z, fallbackAngle = 0) {
     return Math.atan2(dirZ, dirX);
 }
 
-function createAdit(x, y, z, editorAngle, label = 'ШТОЛЬНЯ', url = MINE_PAGE_URL) {
+// Входная дверь штольни: две створки (приоткрыты наружу) или ржавая решётка.
+// (0, y, z) — центр проёма в локальных координатах штольни (лицо смотрит в +Z).
+function createAditDoubleDoors(width, height, y, z) {
+    const g = new THREE.Group();
+    const leafW = width / 2 - 0.02;
+    for (const side of [-1, 1]) {
+        const pivot = new THREE.Group();
+        pivot.position.set(side * width / 2, y, z);
+        const leaf = new THREE.Mesh(new THREE.BoxGeometry(leafW, height, 0.15), rustyDoorMat);
+        leaf.position.set(-side * leafW / 2, 0, 0);
+        leaf.castShadow = true;
+        pivot.add(leaf);
+        pivot.rotation.y = side * 0.45;
+        g.add(pivot);
+    }
+    return g;
+}
+
+function createAditGrille(width, height, y, z) {
+    const g = new THREE.Group();
+    g.position.set(0, y, z);
+    const addBox = (w, h, d, bx, by) => {
+        const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), rustyGrilleMat);
+        m.position.set(bx, by, 0);
+        m.castShadow = true;
+        g.add(m);
+    };
+    const fw = 0.14;
+    const hw = width / 2, hh = height / 2;
+    // Рама
+    addBox(width, fw, 0.16, 0, hh - fw / 2);
+    addBox(width, fw, 0.16, 0, -hh + fw / 2);
+    addBox(fw, height - fw * 2, 0.16, -hw + fw / 2, 0);
+    addBox(fw, height - fw * 2, 0.16, hw - fw / 2, 0);
+    // Вертикальные прутья
+    const innerW = width - fw * 2;
+    const vCount = Math.max(3, Math.round(innerW / 0.45) - 1);
+    for (let i = 1; i <= vCount; i++) {
+        const bx = -hw + fw + innerW * i / (vCount + 1);
+        addBox(0.07, height - fw * 2, 0.07, bx, 0);
+    }
+    // Горизонтальные прутья
+    for (let by = -hh + 0.7; by < hh - 0.45; by += 0.7) {
+        addBox(innerW, 0.07, 0.07, 0, by);
+    }
+    return g;
+}
+
+function addAditDoor(group, doorKind, width, height, y, z) {
+    if (doorKind === 'grille') group.add(createAditGrille(width, height, y, z));
+    else group.add(createAditDoubleDoors(width, height, y, z));
+}
+
+// Список локальных коллизий (x, z, radius) вдоль стен туннеля
+function aditTunnelColliders(points, offsetX, radius, fromZ, toZ, step) {
+    for (let cz = fromZ; cz >= toZ; cz -= step) {
+        points.push({ x: -offsetX, z: cz, r: radius }, { x: offsetX, z: cz, r: radius });
+    }
+}
+
+function createAdit(x, y, z, editorAngle, label = 'ШТОЛЬНЯ', url = MINE_PAGE_URL, style = 'classic', doorKind = 'double') {
     // Угол из редактора — основной, как у руин (obj.angle).
     // Старое правило «вниз по склону» — только запасной вариант,
     // когда у штольни угол не задан (undefined/null).
@@ -1423,66 +1580,264 @@ function createAdit(x, y, z, editorAngle, label = 'ШТОЛЬНЯ', url = MINE_P
         ? getDownhillAngle(x, z, 0)
         : editorAngle;
     const slopeAngle = aditDirAngle;
+    const aditStyle = ['classic', 'flush', 'round', 'rect', 'shaft'].includes(style) ? style : 'classic';
+    if (doorKind !== 'grille') doorKind = 'double';
 
     const group = new THREE.Group();
     group.position.set(x, y, z);
-    group.lookAt(
-        x + Math.cos(slopeAngle),
-        y,
-        z + Math.sin(slopeAngle)
-    );
+    if (aditStyle === 'flush') {
+        // Вход лежит на склоне и смотрит в небо: локальный +Z — нормаль склона,
+        // +Y — вверх по склону, +X — вдоль склона.
+        const d = 1.5;
+        const gx = (getActualTerrainHeight(x + d, z) - getActualTerrainHeight(x - d, z)) / (2 * d);
+        const gz = (getActualTerrainHeight(x, z + d) - getActualTerrainHeight(x, z - d)) / (2 * d);
+        const normal = new THREE.Vector3(-gx, 1, -gz).normalize();
+        const xAxis = new THREE.Vector3(normal.z, 0, -normal.x);
+        if (xAxis.lengthSq() < 1e-6) {
+            // Ровная площадка: верх входа уходит от направления из редактора
+            xAxis.set(Math.sin(slopeAngle), 0, -Math.cos(slopeAngle));
+        }
+        xAxis.normalize();
+        const yAxis = new THREE.Vector3().crossVectors(normal, xAxis).normalize();
+        group.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(xAxis, yAxis, normal));
+        group.position.addScaledVector(normal, 0.12);
+    } else {
+        group.lookAt(
+            x + Math.cos(slopeAngle),
+            y,
+            z + Math.sin(slopeAngle)
+        );
+    }
 
-    const interior = new THREE.Mesh(interiorGeo, darkInteriorMat);
-    interior.position.set(0, 2, -4); // Задняя часть уходит в гору (вверх по склону)
-    group.add(interior);
+    // Локальные коллизии: {x, z, r}
+    const colliders = [];
+    let signPos = new THREE.Vector3(0, 4.5, 1.55);
+    let radPos = new THREE.Vector3(0.3, 2.5, 0.8);
+    let radRotY = 0.2;
+    let radScale = 1;
+    let hitPos = new THREE.Vector3();
 
-    const leftPillar = new THREE.Mesh(pillarGeo, concreteMat);
-    leftPillar.position.set(-3, 2, 0);
-    leftPillar.castShadow = true; leftPillar.receiveShadow = true;
-    group.add(leftPillar);
+    if (aditStyle === 'classic') {
+        // Текущий вариант: две бетонные колонны и перекладина
+        const interior = new THREE.Mesh(interiorGeo, darkInteriorMat);
+        interior.position.set(0, 2, -4); // Задняя часть уходит в гору (вверх по склону)
+        group.add(interior);
 
-    const rightPillar = new THREE.Mesh(pillarGeo, concreteMat);
-    rightPillar.position.set(3, 2, 0);
-    rightPillar.castShadow = true; rightPillar.receiveShadow = true;
-    group.add(rightPillar);
+        for (const sideX of [-3, 3]) {
+            const pillar = new THREE.Mesh(pillarGeo, concreteMat);
+            pillar.position.set(sideX, -2, 0);
+            pillar.castShadow = true; pillar.receiveShadow = true;
+            group.add(pillar);
+            colliders.push({ x: sideX, z: 0, r: 1.5 }); // ≈ половина диагонали колонны 2×2.5
+        }
 
-    const lintel = new THREE.Mesh(lintelGeo, concreteMat);
-    lintel.position.set(0, 4.9, 0);
-    lintel.castShadow = true;
-    group.add(lintel);
+        const lintel = new THREE.Mesh(lintelGeo, concreteMat);
+        lintel.position.set(0, 4.9, 0);
+        lintel.castShadow = true;
+        group.add(lintel);
 
-    const door = new THREE.Mesh(doorGeo, rustyDoorMat);
-    door.position.set(1.5, 2, 0.5);
-    door.rotation.y = -0.4;
-    door.castShadow = true;
-    group.add(door);
+        if (doorKind === 'grille') {
+            addAditDoor(group, 'grille', 4, 4, 2, 0.6);
+        } else {
+            // Как раньше: створка приоткрыта
+            const door = new THREE.Mesh(doorGeo, rustyDoorMat);
+            door.position.set(1.5, 2, 0.5);
+            door.rotation.y = -0.4;
+            door.castShadow = true;
+            group.add(door);
+        }
+        hitPos.set(0.3, 2.5, 0.78);
+    } else if (aditStyle === 'flush') {
+        // Вход вровень с землёй: низкий бетонный портал без колонн и перекладины
+        const interior = new THREE.Mesh(new THREE.BoxGeometry(4, 2.4, 6), darkInteriorMat);
+        interior.position.set(0, 1.2, -3.1);
+        group.add(interior);
+
+        const jambGeo = new THREE.BoxGeometry(0.6, 2.5, 0.5);
+        for (const sideX of [-2.3, 2.3]) {
+            const jamb = new THREE.Mesh(jambGeo, concreteMat);
+            jamb.position.set(sideX, 1.25, 0.15);
+            jamb.castShadow = true; jamb.receiveShadow = true;
+            group.add(jamb);
+            colliders.push({ x: sideX, z: 0.15, r: 0.9 });
+        }
+        const top = new THREE.Mesh(new THREE.BoxGeometry(5.2, 0.35, 0.55), concreteMat);
+        top.position.set(0, 2.6, 0.15);
+        top.castShadow = true;
+        group.add(top);
+
+        addAditDoor(group, doorKind, 3.9, 2.3, 1.15, 0.4);
+
+        signPos.set(0, 3.05, 0.45);
+        radPos.set(2.3, 1.75, 0.42);
+        radRotY = 0;
+        radScale = 0.6;
+        hitPos.set(0, 1.3, 0.72);
+    } else if (aditStyle === 'round') {
+        // Длинный бетонный круглый туннель: цилиндр уходит в гору
+        const R = 2.3, CY = 2.0, LEN = 26;
+        const tunnel = new THREE.Mesh(
+            new THREE.CylinderGeometry(R, R, LEN, 24, 1, true),
+            concreteMatDouble
+        );
+        tunnel.rotation.x = Math.PI / 2;
+        tunnel.position.set(0, CY, -LEN / 2);
+        tunnel.receiveShadow = true;
+        group.add(tunnel);
+
+        // Бетонное кольцо на входе
+        const rim = new THREE.Mesh(new THREE.TorusGeometry(R, 0.3, 8, 24), concreteMat);
+        rim.position.set(0, CY, 0.05);
+        rim.castShadow = true;
+        group.add(rim);
+
+        // Тёмный торец в конце туннеля
+        const endCap = new THREE.Mesh(new THREE.CircleGeometry(R, 24), darkInteriorMat);
+        endCap.position.set(0, CY, -LEN + 0.1);
+        group.add(endCap);
+
+        // Дверь в круглом проёме: по центру, не шире хорды круга
+        addAditDoor(group, doorKind, 2.2, 2.6, 1.3, 0.4);
+
+        signPos.set(0, 5.35, 0.5);
+        radPos.set(1.65, 2.1, 0.5);
+        radRotY = 0;
+        radScale = 0.7;
+        hitPos.set(0, 2.0, 0.85);
+
+        aditTunnelColliders(colliders, R + 0.5, 1.0, 0, -LEN + 2, 4);
+    } else if (aditStyle === 'shaft') {
+        // Вертикальная вентиляционная шахта: бетонный ствол с боковым входом
+        const R = 1.8, TOP = 5.2, BOTTOM = -0.8;
+        const shaft = new THREE.Mesh(
+            new THREE.CylinderGeometry(R, R, TOP - BOTTOM, 24, 1, true),
+            concreteMatDouble
+        );
+        shaft.position.set(0, (TOP + BOTTOM) / 2, 0);
+        shaft.castShadow = true; shaft.receiveShadow = true;
+        group.add(shaft);
+        colliders.push({ x: 0, z: 0, r: R + 0.4 });
+
+        // Бетонное кольцо наверху и тёмный проём шахты
+        const rim = new THREE.Mesh(new THREE.TorusGeometry(R, 0.22, 8, 24), concreteMat);
+        rim.rotation.x = Math.PI / 2;
+        rim.position.set(0, TOP, 0);
+        rim.castShadow = true;
+        group.add(rim);
+
+        const hole = new THREE.Mesh(new THREE.CircleGeometry(R - 0.1, 24), darkInteriorMat);
+        hole.rotation.x = -Math.PI / 2;
+        hole.position.set(0, TOP - 0.25, 0);
+        group.add(hole);
+
+        // Зонт-дефлектор на стойках над шахтой
+        for (let i = 0; i < 4; i++) {
+            const a = Math.PI / 4 + i * Math.PI / 2;
+            const post = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.9, 0.12), rustyGrilleMat);
+            post.position.set(Math.cos(a) * (R - 0.35), TOP + 0.45, Math.sin(a) * (R - 0.35));
+            post.castShadow = true;
+            group.add(post);
+        }
+        const canopy = new THREE.Mesh(new THREE.CylinderGeometry(R + 0.15, R + 0.15, 0.18, 24), concreteMat);
+        canopy.position.set(0, TOP + 0.95, 0);
+        canopy.castShadow = true;
+        group.add(canopy);
+
+        // Боковой вход перед стволом: дверная рама и тёмный проём
+        const port = new THREE.Mesh(new THREE.BoxGeometry(1.9, 2.4, 2.0), darkInteriorMat);
+        port.position.set(0, 1.15, 1.35);
+        group.add(port);
+
+        const jambGeo = new THREE.BoxGeometry(0.45, 2.5, 0.65);
+        for (const sideX of [-1.15, 1.15]) {
+            const jamb = new THREE.Mesh(jambGeo, concreteMat);
+            jamb.position.set(sideX, 1.25, 2.35);
+            jamb.castShadow = true; jamb.receiveShadow = true;
+            group.add(jamb);
+            colliders.push({ x: sideX, z: 2.35, r: 0.6 });
+        }
+        const lintel = new THREE.Mesh(new THREE.BoxGeometry(3.0, 0.4, 0.75), concreteMat);
+        lintel.position.set(0, 2.7, 2.35);
+        lintel.castShadow = true;
+        group.add(lintel);
+
+        addAditDoor(group, doorKind, 1.8, 2.25, 1.13, 2.55);
+
+        signPos.set(0, 3.6, 1.92);
+        radPos.set(-1.2, 2.6, 1.48);
+        radRotY = -0.45;
+        radScale = 0.55;
+        hitPos.set(0, 1.4, 2.9);
+    } else {
+        // Длинный бетонный прямоугольный туннель: стены и потолок уходят в гору
+        const W = 4.4, H = 4.0, LEN = 26;
+        const wallGeo = new THREE.BoxGeometry(0.4, H + 0.2, LEN);
+        for (const sideX of [-(W / 2 + 0.2), W / 2 + 0.2]) {
+            const wall = new THREE.Mesh(wallGeo, concreteMat);
+            wall.position.set(sideX, (H + 0.2) / 2, -LEN / 2);
+            wall.castShadow = true; wall.receiveShadow = true;
+            group.add(wall);
+        }
+        const roof = new THREE.Mesh(new THREE.BoxGeometry(W + 0.8, 0.4, LEN), concreteMat);
+        roof.position.set(0, H + 0.2, -LEN / 2);
+        roof.castShadow = true;
+        group.add(roof);
+
+        // Тёмный торец в конце туннеля
+        const endCap = new THREE.Mesh(new THREE.PlaneGeometry(W, H), darkInteriorMat);
+        endCap.position.set(0, H / 2, -LEN + 0.1);
+        group.add(endCap);
+
+        // Входная рама
+        const colGeo = new THREE.BoxGeometry(0.7, H + 0.4, 0.7);
+        for (const sideX of [-(W / 2 + 0.25), W / 2 + 0.25]) {
+            const col = new THREE.Mesh(colGeo, concreteMat);
+            col.position.set(sideX, (H + 0.4) / 2, 0.1);
+            col.castShadow = true; col.receiveShadow = true;
+            group.add(col);
+        }
+        const beam = new THREE.Mesh(new THREE.BoxGeometry(W + 1.3, 0.55, 0.75), concreteMat);
+        beam.position.set(0, H + 0.475, 0.1);
+        beam.castShadow = true;
+        group.add(beam);
+
+        addAditDoor(group, doorKind, 4.0, 3.8, 1.9, 0.45);
+
+        signPos.set(0, H + 1.25, 0.5);
+        radPos.set(1.65, 2.2, 0.55);
+        radRotY = 0;
+        radScale = 0.7;
+        hitPos.set(0, 2.0, 0.85);
+
+        aditTunnelColliders(colliders, W / 2 + 0.6, 1.0, 0, -LEN + 2, 4);
+    }
 
     const sign = new THREE.Mesh(signGeo, new THREE.MeshBasicMaterial({ map: createSignTexture(label) }));
-    sign.position.set(0, 4.5, 1.55);
+    sign.position.copy(signPos);
+    if (aditStyle === 'flush' || aditStyle === 'shaft') sign.scale.set(0.75, 0.75, 1);
     group.add(sign);
 
     const radSign = new THREE.Mesh(radGeo, new THREE.MeshBasicMaterial({ map: radiationTex }));
-    radSign.position.set(0.3, 2.5, 0.8);
-    radSign.rotation.y = 0.2;
+    radSign.position.copy(radPos);
+    radSign.rotation.y = radRotY;
+    if (radScale !== 1) radSign.scale.setScalar(radScale);
     group.add(radSign);
 
     const hitbox = new THREE.Mesh(radHitboxGeo, new THREE.MeshBasicMaterial({ visible: false, side: THREE.DoubleSide }));
-    hitbox.position.copy(radSign.position);
-    hitbox.rotation.copy(radSign.rotation);
-    hitbox.position.z -= 0.02;
+    hitbox.position.copy(hitPos);
     hitbox.userData.url = url;
-    hitbox.userData.aditInfo = { isMain: true, label, x, y, z, angle: aditDirAngle, url };
+    hitbox.userData.aditInfo = { isMain: true, label, x, y, z, angle: aditDirAngle, url, style: aditStyle, door: doorKind };
     group.add(hitbox);
 
     aditHitboxes.push(hitbox);
     allMineGroups.push(group);
     scene.add(group);
 
-    // Коллизия входных колонн: мировые координаты колонн ±3 локально по X
+    // Коллизии: переводим локальные точки в мировые координаты
     group.updateMatrixWorld(true);
-    for (const sideX of [-3, 3]) {
-        const wp = new THREE.Vector3(sideX, 0, 0).applyMatrix4(group.matrixWorld);
-        collAddCircle(wp.x, wp.z, 1.5); // ≈ половина диагонали колонны 2×2.5
+    for (const c of colliders) {
+        const wp = new THREE.Vector3(c.x, 0, c.z).applyMatrix4(group.matrixWorld);
+        collAddCircle(wp.x, wp.z, c.r);
     }
 
     radZones.push({
@@ -1644,6 +1999,136 @@ function createInfoSign(x, y, z, obj) {
     back.rotation.y = Math.PI;
     group.add(front, back);
 
+    scene.add(group);
+    return group;
+}
+
+// ============================================================
+// 6c. ВЕРТИКАЛЬНАЯ ШАХТА (ПРОВАЛ В ЗЕМЛЕ)
+// ============================================================
+const pitPostMat = new THREE.MeshStandardMaterial({
+    color: 0x4a3826, roughness: 0.95, flatShading: true,
+    emissive: new THREE.Color(0x120c06), emissiveIntensity: 0.6
+});
+const pitWireMat = new THREE.MeshStandardMaterial({
+    color: 0x3a3a3a, roughness: 0.6, metalness: 0.5,
+    emissive: new THREE.Color(0x0a0a0a), emissiveIntensity: 0.6
+});
+
+function createPit(x, y, z) {
+    const group = new THREE.Group();
+    group.position.set(x, y, z);
+
+    const R = PIT_HOLE_R, FR = PIT_FENCE_R;
+    const N = 36;
+
+    // Воронка и ствол: тёмная труба, уходящая на 35 м вниз.
+    // Кромка повторяет рельеф, чтобы вход не висел над склоном.
+    const levels = [
+        { r: R + 0.25, yAbs: null,  color: 0x6b5e4b },
+        { r: R - 1.4,  yAbs: -1.8,  color: 0x3a3227 },
+        { r: R - 2.2,  yAbs: -6.0,  color: 0x201c17 },
+        { r: R - 2.6,  yAbs: -16.0, color: 0x0e0c0a },
+        { r: R - 2.7,  yAbs: -35.0, color: 0x060505 }
+    ];
+    const pos = [], col = [], idx = [];
+    const c = new THREE.Color();
+    for (let l = 0; l < levels.length; l++) {
+        const lv = levels[l];
+        for (let i = 0; i < N; i++) {
+            const a = (i / N) * Math.PI * 2;
+            const px = Math.cos(a) * lv.r;
+            const pz = Math.sin(a) * lv.r;
+            const py = lv.yAbs === null
+                ? getActualTerrainHeight(x + px, z + pz) - y + 0.06
+                : lv.yAbs;
+            pos.push(px, py, pz);
+            c.setHex(lv.color);
+            col.push(c.r, c.g, c.b);
+        }
+    }
+    for (let l = 0; l < levels.length - 1; l++) {
+        for (let i = 0; i < N; i++) {
+            const a = l * N + i, b = l * N + (i + 1) % N;
+            const c2 = (l + 1) * N + i, d = (l + 1) * N + (i + 1) % N;
+            idx.push(a, c2, b, b, c2, d);
+        }
+    }
+    const bottomIndex = pos.length / 3;
+    pos.push(0, levels[levels.length - 1].yAbs - 0.1, 0);
+    col.push(0.02, 0.02, 0.02);
+    const lastRing = (levels.length - 1) * N;
+    for (let i = 0; i < N; i++) {
+        idx.push(bottomIndex, lastRing + i, lastRing + (i + 1) % N);
+    }
+    const pitGeo = new THREE.BufferGeometry();
+    pitGeo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    pitGeo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+    pitGeo.setIndex(idx);
+    const pitMesh = new THREE.Mesh(pitGeo, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide }));
+    group.add(pitMesh);
+
+    // Ограждение: столбы по кругу и три ряда колючей проволоки
+    const POSTS = 12;
+    let maxGround = -Infinity;
+    const postGround = [];
+    for (let i = 0; i < POSTS; i++) {
+        const a = (i / POSTS) * Math.PI * 2;
+        const g = getActualTerrainHeight(x + Math.cos(a) * FR, z + Math.sin(a) * FR);
+        postGround.push(g);
+        if (g > maxGround) maxGround = g;
+    }
+    const topAbs = maxGround + 2.8;
+    const postGeo = new THREE.CylinderGeometry(0.09, 0.12, 1, 6);
+    for (let i = 0; i < POSTS; i++) {
+        const a = (i / POSTS) * Math.PI * 2;
+        const g = postGround[i];
+        const h = (topAbs - g) + 0.4;
+        const post = new THREE.Mesh(postGeo, pitPostMat);
+        post.position.set(Math.cos(a) * FR, g - y - 0.3 + h / 2, Math.sin(a) * FR);
+        post.scale.y = h;
+        post.castShadow = true;
+        group.add(post);
+    }
+    for (const wy of [0.85, 1.55, 2.25]) {
+        const wire = new THREE.Mesh(new THREE.TorusGeometry(FR, 0.035, 4, 48), pitWireMat);
+        wire.rotation.x = Math.PI / 2;
+        wire.position.set(0, maxGround - y + wy, 0);
+        group.add(wire);
+    }
+
+    // Таблички: знак радиации и щиток «ОПАСНО!» через одного столба
+    const warnTex = createInfoSignTexture({
+        label: 'ОПАСНО!', bgColor: '#d9b21c', borderColor: '#7a1a12',
+        textColor: '#1a1a1a', icon: 'radiation'
+    });
+    const warnH = 0.5;
+    const warnW = Math.min(2.2, Math.max(0.8, warnH * (warnTex.image.width / warnTex.image.height)));
+    const warnGeo = new THREE.PlaneGeometry(warnW, warnH);
+    const warnMat = new THREE.MeshBasicMaterial({ map: warnTex, side: THREE.DoubleSide });
+    const radMat = new THREE.MeshBasicMaterial({ map: radiationTex, side: THREE.DoubleSide });
+    for (let i = 0; i < POSTS; i++) {
+        if (i % 3 === 2) continue;
+        const a = (i / POSTS) * Math.PI * 2;
+        const dx = Math.cos(a), dz = Math.sin(a);
+        const gy = postGround[i] - y;
+        const faceOut = Math.atan2(dx, dz);
+        if (i % 3 === 0) {
+            const s = new THREE.Mesh(radGeo, radMat);
+            s.scale.setScalar(0.6);
+            s.position.set(dx * (FR + 0.14), gy + 1.75, dz * (FR + 0.14));
+            s.rotation.y = faceOut;
+            group.add(s);
+        } else {
+            const s = new THREE.Mesh(warnGeo, warnMat);
+            s.position.set(dx * (FR + 0.16), gy + 1.35, dz * (FR + 0.16));
+            s.rotation.y = faceOut;
+            group.add(s);
+        }
+    }
+
+    // Игрок не может пройти за ограждение
+    collAddCircle(x, z, FR - 0.5);
     scene.add(group);
     return group;
 }
@@ -2550,7 +3035,7 @@ function scatterRocks() {
             if (rockRand() > 0.12 + 0.50 * steep) continue;
 
             // Не заслоняем дороги и входы в штольни
-            if (isNearRoad(x, z, 38) || isNearAdit(x, z, 50)) continue;
+            if (isNearRoad(x, z, 38) || isNearAdit(x, z, 50) || isNearPit(x, z, 30) || isNearStation(x, z)) continue;
             if (variantOf.length >= ROCK_MAX_COUNT) break;
 
             const y = getActualTerrainHeight(x, z);
@@ -2613,6 +3098,348 @@ function scatterRocks() {
     };
 }
 
+// ============================================================
+// 6d. ЖЕЛЕЗНОДОРОЖНАЯ СТАНЦИЯ (появляется по условиям игры)
+// ============================================================
+// Станция стоит на юго-востоке карты, у самого края: 20 кусков урановой
+// руды и посещённая вершина открывают её. Рельсы идут вдоль склона
+// (с северо-востока на юго-запад), поэтому площадка почти ровная.
+const STATION_ORE_REQUIRED = 20;
+const STATION_MAP_X = 485; // пиксель карты 512×512
+const STATION_MAP_Y = 492;
+const STATION_X = (STATION_MAP_X / 512 - 0.5) * TERRAIN_SIZE_M;
+const STATION_Z = (STATION_MAP_Y / 512 - 0.5) * TERRAIN_SIZE_M;
+const STATION_ROT = Math.PI / 4;
+// Зона, свободная от леса и скал (локальные оси станции): X — вдоль путей, Z — поперёк
+const STATION_CLEAR_HX = 86;
+const STATION_CLEAR_ZMIN = -24;
+const STATION_CLEAR_ZMAX = 8;
+const SUMMIT_VISITED_KEY = 'beshtau_summit_visited_v1';
+const STATION_UNLOCKED_KEY = 'beshtau_station_unlocked_v1';
+const ELEKTRICHKA_PAGE_URL = 'data/elektrichka.html';
+
+let summitVisited = false;
+try { summitVisited = localStorage.getItem(SUMMIT_VISITED_KEY) === '1'; } catch (e) {}
+let stationBuilt = false;
+let stationGroup = null;
+let stationNotifyTimer = 0;
+let stationCheckTimer = 0;
+
+// Мировая точка по локальным осям станции
+function stationWorldPoint(lx, lz) {
+    const c = Math.cos(STATION_ROT), s = Math.sin(STATION_ROT);
+    return { x: STATION_X + lx * c + lz * s, z: STATION_Z - lx * s + lz * c };
+}
+
+// Точка попадает в пятно станции? (деревья и скалы там не ставим)
+function isNearStation(x, z) {
+    const dx = x - STATION_X, dz = z - STATION_Z;
+    const c = Math.cos(STATION_ROT), s = Math.sin(STATION_ROT);
+    const lx = dx * c - dz * s;
+    const lz = dx * s + dz * c;
+    return lx > -STATION_CLEAR_HX && lx < STATION_CLEAR_HX &&
+           lz > STATION_CLEAR_ZMIN && lz < STATION_CLEAR_ZMAX;
+}
+
+function createStationBoardTexture() {
+    return createCanvasTexture((ctx, w, h) => {
+        ctx.fillStyle = '#0f3a6e'; ctx.fillRect(0, 0, w, h);
+        ctx.strokeStyle = '#f2f2f2'; ctx.lineWidth = 10; ctx.strokeRect(12, 12, w - 24, h - 24);
+        ctx.fillStyle = '#ffffff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.font = 'bold 54px Arial';
+        ctx.fillText('железнодорожная станция', w / 2, h / 2 - 26);
+        ctx.fillStyle = '#ffd76a';
+        ctx.font = 'bold 66px Arial';
+        ctx.fillText('БЕШТАУ', w / 2, h / 2 + 62);
+    }, 1024, 256);
+}
+
+// Простая процедурная поверхность для построек станции: ровный цвет с мелкой крошкой
+function createStationSurfaceTexture(baseColor, speckleCount) {
+    const tex = createCanvasTexture((ctx, w, h) => {
+        ctx.fillStyle = baseColor;
+        ctx.fillRect(0, 0, w, h);
+        for (let i = 0; i < speckleCount; i++) {
+            const a = 0.06 + Math.random() * 0.14;
+            ctx.fillStyle = Math.random() > 0.5 ? `rgba(255,255,255,${a})` : `rgba(0,0,0,${a})`;
+            ctx.fillRect(Math.random() * w, Math.random() * h, 1 + Math.random() * 3, 1 + Math.random() * 3);
+        }
+    }, 256, 256);
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+    return tex;
+}
+
+const stationWallTex     = createStationSurfaceTexture('#d8c7a0', 5000);
+const stationPlatformTex = createStationSurfaceTexture('#b9b4aa', 6000);
+const stationBallastTex  = createStationSurfaceTexture('#7b746a', 9000);
+
+function createRailwayStation() {
+    const baseY = getActualTerrainHeight(STATION_X, STATION_Z);
+    const g = new THREE.Group();
+    g.position.set(STATION_X, baseY, STATION_Z);
+    g.rotation.y = STATION_ROT;
+
+    const mat = {
+        platform:  new THREE.MeshStandardMaterial({ map: stationPlatformTex, roughness: 0.9 }),
+        wall:      new THREE.MeshStandardMaterial({ map: stationWallTex, roughness: 0.9 }),
+        roof:      new THREE.MeshStandardMaterial({ color: 0x7a3a2c, roughness: 0.8, flatShading: true }),
+        darkRoof:  new THREE.MeshStandardMaterial({ color: 0x4b4f55, roughness: 0.7, metalness: 0.3 }),
+        wood:      new THREE.MeshStandardMaterial({ color: 0x5b3a22, roughness: 0.9 }),
+        frame:     new THREE.MeshStandardMaterial({ color: 0xe8e4da, roughness: 0.8 }),
+        yellow:    new THREE.MeshStandardMaterial({ color: 0xf2c230, roughness: 0.7 }),
+        ballast:   new THREE.MeshStandardMaterial({ map: stationBallastTex, roughness: 1.0 }),
+        sleeper:   new THREE.MeshStandardMaterial({ color: 0x4a3526, roughness: 0.95 }),
+        rail:      new THREE.MeshStandardMaterial({ color: 0x8f959c, roughness: 0.35, metalness: 0.85 }),
+        green:     new THREE.MeshStandardMaterial({ color: 0x2f6b3f, roughness: 0.55, metalness: 0.25 }),
+        red:       new THREE.MeshStandardMaterial({ color: 0xa63226, roughness: 0.55, metalness: 0.2 }),
+        grey:      new THREE.MeshStandardMaterial({ color: 0x8e9499, roughness: 0.5, metalness: 0.5 }),
+        cream:     new THREE.MeshStandardMaterial({ color: 0xf0e2b6, roughness: 0.6 }),
+        window:    new THREE.MeshStandardMaterial({ color: 0x16242c, roughness: 0.2, metalness: 0.5, emissive: 0x5a5a32, emissiveIntensity: 0.6 }),
+        headlight: new THREE.MeshStandardMaterial({ color: 0xfff2b0, emissive: 0xffe080, emissiveIntensity: 1.4 }),
+        dark:      new THREE.MeshStandardMaterial({ color: 0x24282c, roughness: 0.8 })
+    };
+
+    const boxGeo = new THREE.BoxGeometry(1, 1, 1);
+    const cylGeo = new THREE.CylinderGeometry(1, 1, 1, 10);
+
+    function addBox(material, w, h, d, x, y, z, ry = 0) {
+        const m = new THREE.Mesh(boxGeo, material);
+        m.scale.set(w, h, d);
+        m.position.set(x, y, z);
+        m.rotation.y = ry;
+        m.castShadow = true;
+        m.receiveShadow = true;
+        g.add(m);
+        return m;
+    }
+
+    function addCyl(material, r, h, x, y, z, rotX = 0) {
+        const m = new THREE.Mesh(cylGeo, material);
+        m.scale.set(r, h, r);
+        m.position.set(x, y, z);
+        m.rotation.x = rotX;
+        m.castShadow = true;
+        m.receiveShadow = true;
+        g.add(m);
+        return m;
+    }
+
+    // --- Железнодорожный путь: балласт, шпалы, рельсы (верх рельса на y = 0.62) ---
+    addBox(mat.ballast, 164, 1.4, 5.6, 0, -0.4, 0);
+
+    const sleeperCount = 205;
+    const sleepers = new THREE.InstancedMesh(boxGeo, mat.sleeper, sleeperCount);
+    const dummy = new THREE.Object3D();
+    for (let i = 0; i < sleeperCount; i++) {
+        dummy.position.set(-81.6 + i * 0.8, 0.38, 0);
+        dummy.rotation.set(0, 0, 0);
+        dummy.scale.set(0.26, 0.16, 2.8);
+        dummy.updateMatrix();
+        sleepers.setMatrixAt(i, dummy.matrix);
+    }
+    sleepers.castShadow = false;
+    sleepers.receiveShadow = true;
+    g.add(sleepers);
+
+    addBox(mat.rail, 164, 0.16, 0.10, 0, 0.54, -0.75);
+    addBox(mat.rail, 164, 0.16, 0.10, 0, 0.54,  0.75);
+
+    // Упор в конце пути (западный конец)
+    addBox(mat.red, 1.0, 1.1, 3.4, -79.5, 1.05, 0);
+    addBox(mat.frame, 0.3, 0.22, 3.4, -79.5, 1.3, 0);
+
+    // --- Перрон (северо-западная сторона пути, к горе) ---
+    const platformTop = 1.15;
+    const platform = addBox(mat.platform, 116, 4.4, 6.6, 0, platformTop - 2.2, -5.0);
+    addBox(mat.yellow, 114, 0.04, 0.28, 0, platformTop + 0.02, -2.1);
+
+    // --- Здание вокзала ---
+    addBox(mat.wall, 26, 8.5, 10, -5, 2.75, -13.2); // стены: от y = -1.5 до y = 7
+    addBox(mat.frame, 26.6, 0.4, 10.6, -5, 7.0, -13.2); // карниз
+
+    // Крыша — четырёхскатная (пирамида с квадратным основанием)
+    const roof = new THREE.Mesh(new THREE.ConeGeometry(1, 1, 4), mat.roof);
+    roof.rotation.y = Math.PI / 4;
+    roof.scale.set(14.6 / Math.SQRT1_2, 3.8, 6.7 / Math.SQRT1_2);
+    roof.position.set(-5, 7.2 + 1.9, -13.2);
+    roof.castShadow = true;
+    roof.receiveShadow = true;
+    g.add(roof);
+
+    // Дверь и окна на фасаде (сторона перрона, z = -8.2)
+    addBox(mat.wood, 2.6, 3.0, 0.16, -5, platformTop + 1.5, -8.16);
+    for (const wx of [-15.3, -10.3, 0.3, 5.3]) {
+        addBox(mat.frame, 2.2, 2.6, 0.10, wx, 4.3, -8.17);
+        addBox(mat.window, 1.7, 2.1, 0.16, wx, 4.3, -8.13);
+    }
+
+    // --- Навес над перроном ---
+    addBox(mat.darkRoof, 34, 0.35, 7.2, -4, 6.0, -5.4);
+    for (const px of [-20, -9.3, 1.3, 12.3]) {
+        addCyl(mat.dark, 0.16, 4.7, px, platformTop + 2.35, -2.4);
+    }
+    for (const lx of [-12, 4]) {
+        addBox(mat.headlight, 0.9, 0.12, 0.5, lx, 5.75, -5.2);
+    }
+
+    // Вывеска станции над навесом
+    const boardTex = createStationBoardTexture();
+    const boardMat = new THREE.MeshBasicMaterial({ map: boardTex, side: THREE.DoubleSide });
+    const board = new THREE.Mesh(new THREE.PlaneGeometry(15, 3.75), boardMat);
+    board.position.set(-4, 7.75, -1.9);
+    g.add(board);
+    for (const sx of [-9.5, 1.5]) {
+        addBox(mat.dark, 0.14, 0.6, 0.14, sx, 6.3, -1.95);
+    }
+
+    // Фонари на перроне
+    for (const lx of [-30, 22, 44]) {
+        addCyl(mat.dark, 0.08, 3.2, lx, platformTop + 1.6, -2.6);
+        addBox(mat.headlight, 0.5, 0.25, 0.5, lx, platformTop + 3.3, -2.6);
+    }
+
+    // --- Поезд ---
+    const RAIL_TOP = 0.62;
+
+    function addWheels(cx, halfLen, radius) {
+        const axles = [-halfLen + 2.8, -halfLen + 4.6, halfLen - 4.6, halfLen - 2.8];
+        for (const ax of axles) {
+            for (const side of [-1, 1]) {
+                addCyl(mat.dark, radius, 0.22, cx + ax, RAIL_TOP + radius, side * 0.78, Math.PI / 2);
+            }
+        }
+    }
+
+    // Пассажирский вагон
+    function addPassengerCar(cx) {
+        const L = 17.4, W = 2.9, floorY = 1.3, bodyH = 3.0;
+        addBox(mat.green, L, bodyH, W, cx, floorY + bodyH / 2, 0);
+        addBox(mat.grey, L - 0.2, 0.32, W - 0.1, cx, floorY + bodyH + 0.16, 0);
+        addBox(mat.grey, L - 1.8, 0.28, W - 0.9, cx, floorY + bodyH + 0.44, 0);
+        for (const side of [-1, 1]) {
+            addBox(mat.cream, L - 0.2, 0.34, 0.06, cx, 2.35, side * (W / 2 + 0.02));
+            for (let i = 0; i < 8; i++) {
+                addBox(mat.window, 1.25, 0.95, 0.06, cx - 6.3 + i * 1.8, 3.35, side * (W / 2 + 0.03));
+            }
+        }
+        addBox(mat.grey, 0.18, 0.7, 2.4, cx + L / 2 + 0.06, 1.55, 0);
+        addBox(mat.grey, 0.18, 0.7, 2.4, cx - L / 2 - 0.06, 1.55, 0);
+        addWheels(cx, L / 2, 0.46);
+    }
+
+    // Локомотив (голова поезда смотрит на северо-восток, в сторону +X)
+    const LX = 22;
+    addBox(mat.grey, 18.6, 0.45, 2.8, LX, 1.35, 0); // рама
+    addBox(mat.green, 12.0, 2.3, 2.6, LX + 1.5, 2.75, 0); // капот
+    addBox(mat.grey, 12.2, 0.25, 2.75, LX + 1.5, 4.0, 0);
+    addBox(mat.green, 4.8, 3.2, 2.95, LX - 6.5, 3.15, 0); // кабина
+    addBox(mat.grey, 5.2, 0.3, 3.15, LX - 6.5, 4.9, 0);
+    addBox(mat.red, 0.9, 2.4, 2.8, LX + 7.9, 2.7, 0); // красный буферный брус
+    addBox(mat.grey, 0.4, 0.7, 3.1, LX + 8.5, 1.4, 0);
+    addBox(mat.headlight, 0.25, 0.5, 0.6, LX + 8.45, 3.2, 0); // фара
+    addCyl(mat.dark, 0.34, 1.0, LX + 4.8, 4.6, 0); // труба
+    for (const side of [-1, 1]) {
+        addBox(mat.cream, 11.6, 0.3, 0.06, LX + 1.5, 2.5, side * 1.33);
+        addBox(mat.window, 1.5, 1.1, 0.06, LX - 6.5, 3.9, side * 1.5);
+    }
+    addBox(mat.window, 0.06, 1.1, 1.6, LX - 4.06, 3.9, 0); // лобовое стекло
+    addWheels(LX, 9.3, 0.52);
+
+    addPassengerCar(2);
+    addPassengerCar(-17);
+    addPassengerCar(-36);
+
+    // Поезд — ссылка на страницу электрички. Невидимый параллелепипед вокруг
+    // локомотива и трёх вагонов ловит прицел, как табличка у штольни.
+    const trainHitbox = new THREE.Mesh(boxGeo, new THREE.MeshBasicMaterial({ visible: false, side: THREE.DoubleSide }));
+    trainHitbox.scale.set(76, 5.4, 3.6);
+    trainHitbox.position.set(-6.7, 2.9, 0);
+    trainHitbox.userData.url = ELEKTRICHKA_PAGE_URL;
+    trainHitbox.userData.aditInfo = {
+        isMain: false, label: 'ЭЛЕКТРИЧКА',
+        hint: 'Нажмите, чтобы сесть в электричку',
+        url: ELEKTRICHKA_PAGE_URL
+    };
+    g.add(trainHitbox);
+    aditHitboxes.push(trainHitbox);
+
+    // Перрон — ходимая поверхность: луч земли игрока находит его крышку
+    allMineGroups.push(platform);
+
+    return g;
+}
+
+// Коллайдеры станции: здание, вагоны, столбы навеса.
+// Сетка коллизий к этому моменту уже собрана, поэтому пересобираем её.
+function registerStationColliders() {
+    const cos = Math.cos(STATION_ROT), sin = Math.sin(STATION_ROT);
+    coll.x = Array.from(coll.x);
+    coll.z = Array.from(coll.z);
+    coll.r = Array.from(coll.r);
+
+    function addLocalBox(lx, lz, hx, hz) {
+        const wx = STATION_X + lx * cos + lz * sin;
+        const wz = STATION_Z - lx * sin + lz * cos;
+        collAddBox(wx, wz, hx, hz, STATION_ROT);
+    }
+
+    addLocalBox(-5, -13.2, 13.3, 5.3);  // здание
+    addLocalBox(22, 0, 9.5, 1.6);       // локомотив
+    addLocalBox(2, 0, 8.9, 1.6);        // вагоны
+    addLocalBox(-17, 0, 8.9, 1.6);
+    addLocalBox(-36, 0, 8.9, 1.6);
+
+    for (const px of [-20, -9.3, 1.3, 12.3]) {
+        const p = stationWorldPoint(px, -2.4);
+        collAddCircle(p.x, p.z, 0.3);
+    }
+
+    buildCollisionGrid();
+}
+
+function buildRailwayStation() {
+    if (stationBuilt || !terrainHeightData) return;
+    stationGroup = createRailwayStation();
+    scene.add(stationGroup);
+    registerStationColliders();
+    stationBuilt = true;
+    if (minimapReady) {
+        minimapMarkers.push({ kind: 'station', u: STATION_MAP_X / 512, v: STATION_MAP_Y / 512 });
+    }
+    console.log(`[Станция] Построена: x=${STATION_X.toFixed(0)} м, z=${STATION_Z.toFixed(0)} м`);
+}
+
+function showStationNotification() {
+    const el = document.getElementById('stationNotification');
+    if (!el) return;
+    el.classList.add('show');
+    if (stationNotifyTimer) clearTimeout(stationNotifyTimer);
+    stationNotifyTimer = setTimeout(() => {
+        el.classList.remove('show');
+        stationNotifyTimer = 0;
+    }, 12000);
+}
+
+// Условия: 20 кусков урановой руды и посещённая вершина горы.
+// Первое открытие показывает оповещение; дальше станция просто есть на карте.
+function checkStationUnlock() {
+    if (!terrainHeightData) return;
+    let unlocked = false;
+    try { unlocked = localStorage.getItem(STATION_UNLOCKED_KEY) === '1'; } catch (e) {}
+
+    if (unlocked) {
+        if (!stationBuilt) buildRailwayStation();
+        return;
+    }
+
+    const oreTotal = (typeof OreLedger !== 'undefined') ? OreLedger.total() : 0;
+    if (!(summitVisited && oreTotal >= STATION_ORE_REQUIRED)) return;
+
+    try { localStorage.setItem(STATION_UNLOCKED_KEY, '1'); } catch (e) {}
+    buildRailwayStation();
+    showStationNotification();
+}
+
 function loadMapObjects() {
     if (!window.MAP_OBJECTS || !Array.isArray(window.MAP_OBJECTS.objects)) {
         console.warn('[Objects] MAP_OBJECTS не найден — только туман и земля');
@@ -2623,6 +3450,18 @@ function loadMapObjects() {
 
     const mapSize = window.MAP_OBJECTS.mapSize || 512;
     const objects = window.MAP_OBJECTS.objects;
+
+    // Вертикальные шахты (провалы): дыры в шейдере ландшафта и список для обхода деревьями
+    const pitObjects = objects.filter(o => o.type === 'pit');
+    allPitPoints.length = 0;
+    pitUniforms.uPitCount.value = 0;
+    for (let i = 0; i < pitObjects.length && i < PIT_MAX; i++) {
+        const px = (pitObjects[i].x / mapSize - 0.5) * TERRAIN_SIZE_M;
+        const pz = (pitObjects[i].y / mapSize - 0.5) * TERRAIN_SIZE_M;
+        allPitPoints.push({ x: px, z: pz });
+        pitUniforms.uPitHoles.value[i].set(px, pz, PIT_HOLE_R, 0);
+        pitUniforms.uPitCount.value++;
+    }
 
     const DENSITY_MULTIPLIER = 2; // Плотность леса. 2 - Оптимально для FPS на горе Бештау
 
@@ -2688,13 +3527,17 @@ function loadMapObjects() {
 
         if (obj.type === 'adit') {
             const wy = getActualTerrainHeight(wx, wz);
-            createAdit(wx, wy, wz, obj.aditAngle, obj.label || 'ШТОЛЬНЯ', obj.url || MINE_PAGE_URL);
+            createAdit(wx, wy, wz, obj.aditAngle, obj.label || 'ШТОЛЬНЯ', obj.url || MINE_PAGE_URL, obj.aditStyle, obj.aditDoor);
             allAditPoints.push({ x: wx, z: wz });
         }
         else if (obj.type === 'sign') {
             const wy = getActualTerrainHeight(wx, wz);
             createInfoSign(wx, wy, wz, obj);
             collAddCircle(wx, wz, 0.8); // палка + щиток шириной до 2.4 м
+        }
+        else if (obj.type === 'pit') {
+            const wy = getActualTerrainHeight(wx, wz);
+            createPit(wx, wy, wz);
         }
     });
 
@@ -2722,7 +3565,7 @@ function loadMapObjects() {
             const tz = wz + Math.sin(angle) * radius;
 
             // Пропускаем дерево, если оно на дороге (30 м) или у входа в штольню (50 м)
-            if (isNearRoad(tx, tz, 30) || isNearAdit(tx, tz, 50.0)) continue;
+            if (isNearRoad(tx, tz, 30) || isNearAdit(tx, tz, 50.0) || isNearPit(tx, tz, 16.0) || isNearStation(tx, tz)) continue;
 
             let ty = getActualTerrainHeight(tx, tz);
 
@@ -2963,6 +3806,8 @@ function loadMapObjects() {
 function finishLoading() {
     const el = document.getElementById('loading');
     if (el) el.style.display = 'none';
+    initMinimap();
+    checkStationUnlock();
 }
 
 // ============================================================
@@ -2991,7 +3836,7 @@ function updateAimFeedback() {
     if (aimed) {
         const info = aimed.userData.aditInfo;
         const label = (info && info.label) ? info.label : 'ШТОЛЬНЯ';
-        hintEl.textContent = `Нажмите, чтобы войти: ${label}`;
+        hintEl.textContent = (info && info.hint) ? info.hint : `Нажмите, чтобы войти: ${label}`;
         crosshairEl.style.background = '#00FF00';
         crosshairEl.style.width  = '10px';
         crosshairEl.style.height = '10px';
@@ -3186,6 +4031,237 @@ if (!startBlockedByReturn) {
 }
 
 // ============================================================
+// 11b. МИНИ-КАРТА (справа внизу)
+// ============================================================
+// Базовый слой (рельеф, горизонтали, дороги) рисуется один раз после загрузки
+// карты высот; каждый кадр поверх него выводятся метки объектов и стрелка игрока.
+const MINIMAP_SIZE = 200;
+const MINIMAP_BASE = 400; // внутреннее разрешение базового слоя (2× для чёткости)
+
+const minimapCanvas = document.getElementById('minimap');
+const minimapCtx = minimapCanvas ? minimapCanvas.getContext('2d') : null;
+const minimapBase = document.createElement('canvas');
+minimapBase.width = minimapBase.height = MINIMAP_BASE;
+const minimapDir = new THREE.Vector3();
+let minimapMarkers = [];
+let minimapReady = false;
+
+// Цвета высотных зон снизу вверх: подножие, лес, скалы, вершина
+const MINIMAP_HEIGHT_COLORS = [
+    [0.00, [ 86, 112,  76]],
+    [0.30, [ 58,  96,  52]],
+    [0.70, [132, 124, 108]],
+    [0.90, [182, 178, 170]],
+    [1.00, [230, 230, 230]]
+];
+
+function buildMinimapBase() {
+    const canvas = minimapBase;
+    const w = canvas.width, h = canvas.height;
+    const ctx = canvas.getContext('2d');
+    const img = ctx.createImageData(w, h);
+    const data = img.data;
+
+    const S = SEGMENTS;
+    const cellM = TERRAIN_SIZE_M / (S - 1);
+    const relM = Math.max(1, HEIGHT_RANGE_M);
+    const EXAG = 1.4;          // усиление рельефа для читаемости склонов
+    const CONTOUR_M = 200;     // шаг горизонталей, м
+    // Свет с северо-запада (сверху-слева на карте)
+    const lx = -0.45, ly = -0.45, lz = 0.77;
+    const lLen = Math.hypot(lx, ly, lz);
+    const nlx = lx / lLen, nly = ly / lLen, nlz = lz / lLen;
+
+    // Высоты сетки в долях 0..1
+    const H = new Float32Array(S * S);
+    if (terrainHeightData) {
+        for (let i = 0; i < S * S; i++) H[i] = heightPixelValue(i * 4);
+    }
+
+    for (let py = 0; py < h; py++) {
+        const gz = Math.round(py / (h - 1) * (S - 1));
+        const gzU = Math.max(0, gz - 1), gzD = Math.min(S - 1, gz + 1);
+        for (let px = 0; px < w; px++) {
+            const o = (py * w + px) * 4;
+            data[o + 3] = 255;
+            if (!terrainHeightData) {
+                data[o] = 18; data[o + 1] = 24; data[o + 2] = 22;
+                continue;
+            }
+            const gx = Math.round(px / (w - 1) * (S - 1));
+            const gxL = Math.max(0, gx - 1), gxR = Math.min(S - 1, gx + 1);
+            const hC = H[gz * S + gx];
+            const hL = H[gz * S + gxL], hR = H[gz * S + gxR];
+            const hU = H[gzU * S + gx], hD = H[gzD * S + gx];
+
+            // Наклон по мировым X (восток) и Z (юг)
+            const dHdx = (hR - hL) * relM / (2 * cellM) * EXAG;
+            const dHdz = (hD - hU) * relM / (2 * cellM) * EXAG;
+            const inv = 1 / Math.sqrt(dHdx * dHdx + dHdz * dHdz + 1);
+            const nx = -dHdx * inv, ny = -dHdz * inv, nz = inv;
+            let shade = (nx * nlx + ny * nly + nz * nlz) / nlz;
+            shade = Math.max(0.42, Math.min(1.3, shade));
+
+            // Цвет по высоте
+            const stops = MINIMAP_HEIGHT_COLORS;
+            let r = stops[stops.length - 1][1][0];
+            let g = stops[stops.length - 1][1][1];
+            let b = stops[stops.length - 1][1][2];
+            for (let si = 1; si < stops.length; si++) {
+                if (hC <= stops[si][0]) {
+                    const a = stops[si - 1], c = stops[si];
+                    const k = (hC - a[0]) / (c[0] - a[0]);
+                    r = a[1][0] + (c[1][0] - a[1][0]) * k;
+                    g = a[1][1] + (c[1][1] - a[1][1]) * k;
+                    b = a[1][2] + (c[1][2] - a[1][2]) * k;
+                    break;
+                }
+            }
+
+            // Горизонтали: затемняем пиксель на переходе между ступенями высоты
+            const lv = Math.floor(hC * relM / CONTOUR_M);
+            const contour = lv !== Math.floor(hR * relM / CONTOUR_M) || lv !== Math.floor(hD * relM / CONTOUR_M);
+            const mul = contour ? shade * 0.7 : shade;
+
+            data[o]     = Math.min(255, r * mul);
+            data[o + 1] = Math.min(255, g * mul);
+            data[o + 2] = Math.min(255, b * mul);
+        }
+    }
+    ctx.putImageData(img, 0, 0);
+
+    // Дороги
+    const mo = window.MAP_OBJECTS;
+    if (mo && Array.isArray(mo.objects)) {
+        const mapSize = mo.mapSize || 512;
+        ctx.lineJoin = 'round';
+        ctx.lineCap = 'round';
+        ctx.strokeStyle = 'rgba(222, 196, 140, 0.8)';
+        ctx.lineWidth = 2;
+        for (const obj of mo.objects) {
+            if (obj.type !== 'road' || !Array.isArray(obj.points) || obj.points.length < 2) continue;
+            ctx.beginPath();
+            for (let i = 0; i < obj.points.length; i++) {
+                const x = obj.points[i].x / mapSize * w;
+                const y = obj.points[i].y / mapSize * h;
+                if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+            }
+            ctx.stroke();
+        }
+    }
+}
+
+function initMinimap() {
+    if (!minimapCtx || !terrainHeightData) return;
+    buildMinimapBase();
+    minimapMarkers = [];
+    const mo = window.MAP_OBJECTS;
+    if (mo && Array.isArray(mo.objects)) {
+        const mapSize = mo.mapSize || 512;
+        for (const obj of mo.objects) {
+            if (obj.type === 'adit' || obj.type === 'pit') {
+                minimapMarkers.push({ kind: obj.type, u: obj.x / mapSize, v: obj.y / mapSize });
+            }
+        }
+    }
+    if (stationBuilt) {
+        minimapMarkers.push({ kind: 'station', u: STATION_MAP_X / 512, v: STATION_MAP_Y / 512 });
+    }
+    minimapReady = true;
+    updateMinimap();
+}
+
+function updateMinimap() {
+    if (!minimapReady || !minimapCtx) return;
+    const S = MINIMAP_SIZE;
+    const ctx = minimapCtx;
+    ctx.clearRect(0, 0, S, S);
+    ctx.drawImage(minimapBase, 0, 0, S, S);
+
+    // Метки объектов: штольни и провалы
+    for (let i = 0; i < minimapMarkers.length; i++) {
+        const m = minimapMarkers[i];
+        const x = m.u * S, y = m.v * S;
+        if (m.kind === 'adit') {
+            ctx.beginPath();
+            ctx.arc(x, y, 4.2, 0, Math.PI * 2);
+            ctx.fillStyle = '#ffb84d';
+            ctx.fill();
+            ctx.lineWidth = 1.4;
+            ctx.strokeStyle = 'rgba(0,0,0,0.8)';
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.arc(x, y, 1.4, 0, Math.PI * 2);
+            ctx.fillStyle = '#1a1206';
+            ctx.fill();
+        } else if (m.kind === 'station') {
+            // Станция: синий квадрат со светлой окантовкой
+            ctx.fillStyle = '#6fb7ff';
+            ctx.strokeStyle = 'rgba(0,0,0,0.8)';
+            ctx.lineWidth = 1.4;
+            ctx.beginPath();
+            ctx.rect(x - 4.5, y - 4.5, 9, 9);
+            ctx.fill();
+            ctx.stroke();
+            ctx.fillStyle = '#ffffff';
+            ctx.beginPath();
+            ctx.arc(x, y, 1.7, 0, Math.PI * 2);
+            ctx.fill();
+        } else {
+            ctx.beginPath();
+            ctx.arc(x, y, 2.6, 0, Math.PI * 2);
+            ctx.fillStyle = '#e05540';
+            ctx.fill();
+            ctx.lineWidth = 1;
+            ctx.strokeStyle = 'rgba(0,0,0,0.7)';
+            ctx.stroke();
+        }
+    }
+
+    // Север сверху
+    ctx.font = 'bold 11px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = 'rgba(255,255,255,0.85)';
+    ctx.fillText('N', S - 12, 14);
+
+    // Игрок: стрелка по направлению взгляда и сектор обзора
+    const u = (camera.position.x + HALF_WORLD_M) / TERRAIN_SIZE_M;
+    const v = (camera.position.z + HALF_WORLD_M) / TERRAIN_SIZE_M;
+    // Крайние 8 px: стрелка у границы мира остаётся видна целиком
+    const px = Math.max(8, Math.min(S - 8, u * S));
+    const py = Math.max(8, Math.min(S - 8, v * S));
+    camera.getWorldDirection(minimapDir);
+    minimapDir.y = 0;
+    if (minimapDir.lengthSq() < 1e-6) minimapDir.set(0, 0, -1);
+    minimapDir.normalize();
+    // Спрайт стрелки смотрит вверх (север, −Z): поворот так, чтобы он смотрел по взгляду
+    const rot = Math.atan2(minimapDir.x, -minimapDir.z);
+
+    ctx.save();
+    ctx.translate(px, py);
+    ctx.rotate(rot);
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.arc(0, 0, 20, -Math.PI / 2 - 0.5, -Math.PI / 2 + 0.5);
+    ctx.closePath();
+    ctx.fillStyle = 'rgba(255, 215, 106, 0.16)';
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(0, -7);
+    ctx.lineTo(4.6, 5);
+    ctx.lineTo(0, 2.6);
+    ctx.lineTo(-4.6, 5);
+    ctx.closePath();
+    ctx.fillStyle = '#ffd76a';
+    ctx.fill();
+    ctx.lineWidth = 1.4;
+    ctx.strokeStyle = 'rgba(0,0,0,0.8)';
+    ctx.stroke();
+    ctx.restore();
+}
+
+// ============================================================
 // 12. АНИМАЦИЯ
 // ============================================================
 const raycaster   = new THREE.Raycaster();
@@ -3210,7 +4286,7 @@ let geigerTimer = 0;
 let summitReached = false;
 
 const SUMMIT_RADIUS_M = TERRAIN_SIZE_M * 0.02;
-const SUMMIT_HEIGHT_M = MIN_HEIGHT_M + HEIGHT_RANGE_M * 0.9;
+const SUMMIT_HEIGHT_MARGIN_M = 25; // м ниже вершины, чтобы засчитать подъём
 const BOUNDARY_M      = HALF_WORLD_M * 0.98;
 
 // Сторона света по горизонтальному направлению взгляда камеры
@@ -3231,6 +4307,13 @@ function animate() {
 
     updateAimFeedback();
     updateHeading();
+
+    // Железнодорожная станция: проверка условий раз в полсекунды
+    stationCheckTimer -= delta;
+    if (stationCheckTimer <= 0) {
+        stationCheckTimer = 0.5;
+        checkStationUnlock();
+    }
 
     if (controls.isLocked) {
         // Движение
@@ -3318,15 +4401,22 @@ function animate() {
         altitudeDisplay.innerText = Math.round(camera.position.y);
 
         // Вершина
-        const horizDist = Math.sqrt(camera.position.x ** 2 + camera.position.z ** 2);
-        const onSummit  = horizDist < SUMMIT_RADIUS_M && camera.position.y > SUMMIT_HEIGHT_M;
+        const horizDist = Math.hypot(camera.position.x - summitX, camera.position.z - summitZ);
+        const onSummit  = horizDist < SUMMIT_RADIUS_M && camera.position.y > summitHeightM - SUMMIT_HEIGHT_MARGIN_M;
 
         if (onSummit && !summitReached) {
             summitReached = true;
             summitNotification.classList.add('show');
-        } else if (summitReached && !onSummit && camera.position.y < SUMMIT_HEIGHT_M - 100) {
+        } else if (summitReached && !onSummit && camera.position.y < summitHeightM - 100) {
             summitReached = false;
             summitNotification.classList.remove('show');
+        }
+
+        // Посещение вершины запоминается навсегда — это условие станции
+        if (onSummit && !summitVisited) {
+            summitVisited = true;
+            try { localStorage.setItem(SUMMIT_VISITED_KEY, '1'); } catch (e) {}
+            checkStationUnlock();
         }
 
         // Гейгер
@@ -3363,6 +4453,7 @@ function animate() {
     keepCameraAboveGround(1.75); // <-- Гарантирует, что ни один край экрана не уйдёт под склон
 
     updateForestDraw();
+    updateMinimap();
 
     renderer.render(scene, camera);
 }

@@ -60,7 +60,9 @@ window.MAP_OBJECTS = {
       "label": "Штольня 41",
       "url": "data/shtolnya41.html",
       "lat": 44.10419,
-      "lng": 43.03087
+      "lng": 43.03087,
+      "aditStyle": "rect",
+      "aditDoor": "grille"
     },
     {
       "type": "adit",
@@ -71,7 +73,9 @@ window.MAP_OBJECTS = {
       "label": "Штольня 13",
       "url": "data/shtolnya13.html",
       "lat": 44.09221,
-      "lng": 43.03183
+      "lng": 43.03183,
+      "aditStyle": "flush",
+      "aditDoor": "grille"
     },
     {
       "type": "adit",
@@ -82,7 +86,9 @@ window.MAP_OBJECTS = {
       "label": "Штольня 27",
       "url": "data/shtolnya27.html",
       "lat": 44.0883,
-      "lng": 43.02921
+      "lng": 43.02921,
+      "aditStyle": "flush",
+      "aditDoor": "grille"
     },
     {
       "type": "ruin",
@@ -1286,7 +1292,7 @@ window.MAP_OBJECTS = {
       "x": 351.0520918736334,
       "y": 320.12798254247855,
       "angle": 0,
-      "aditAngle": 3.7970055780240073,
+      "aditAngle": 1.1868238913561442,
       "label": "Штольня 31",
       "url": "data/shtolnya31.html",
       "lat": 44.08978,
@@ -2770,7 +2776,9 @@ window.MAP_OBJECTS = {
       "label": "Штольня 10",
       "url": "data/shtolnya27.html",
       "lat": 44.08593,
-      "lng": 43.0339
+      "lng": 43.0339,
+      "aditStyle": "shaft",
+      "aditDoor": "grille"
     },
     {
       "type": "sign",
@@ -3003,6 +3011,12 @@ window.MAP_OBJECTS = {
       "height": 9,
       "seed": 942045,
       "pieces": 4
+    },
+    {
+      "type": "pit",
+      "x": 281,
+      "y": 260,
+      "angle": 0
     }
   ]
 };
